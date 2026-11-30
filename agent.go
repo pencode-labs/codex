@@ -150,8 +150,9 @@ type conversation struct {
 	editReverted                 bool
 }
 type threadPage struct {
-	NextCursor string   `json:"nextCursor"`
-	Data       []thread `json:"data"`
+	NextCursor    string   `json:"nextCursor"`
+	Data          []thread `json:"data"`
+	scanAndRepair bool
 }
 
 func (p *threadPage) contains(id string) bool {
@@ -962,17 +963,32 @@ func (a *agent) listHistory(cursor string) error {
 	if err := a.connect(); err != nil {
 		return err
 	}
-	page, err := call[threadPage](a.client, "thread/list", struct {
+	params := struct {
 		SourceKinds    [3]string `json:"sourceKinds"`
 		Cwd            string    `json:"cwd"`
 		SortKey        string    `json:"sortKey"`
 		Cursor         string    `json:"cursor,omitempty"`
 		Limit          int       `json:"limit"`
-		UseStateDBOnly bool      `json:"useStateDbOnly"`
-	}{Cwd: a.context.ProjectPath, Limit: 20, SortKey: "updated_at", Cursor: cursor, SourceKinds: [3]string{"cli", "vscode", "appServer"}, UseStateDBOnly: true})
+		UseStateDBOnly bool      `json:"useStateDbOnly,omitempty"`
+	}{
+		SourceKinds:    [3]string{"cli", "vscode", "appServer"},
+		Cwd:            a.context.ProjectPath,
+		SortKey:        "updated_at",
+		Cursor:         cursor,
+		Limit:          20,
+		UseStateDBOnly: cursor == "" || !a.history.scanAndRepair,
+	}
+	page, err := call[threadPage](a.client, "thread/list", params)
+	if rpcErr, ok := err.(*rpcError); params.UseStateDBOnly && ok && rpcErr.Code == -32603 &&
+		(strings.HasSuffix(rpcErr.Message, "state DB unavailable for filtered thread listing") ||
+			strings.HasSuffix(rpcErr.Message, "failed to list threads from state database")) {
+		params.UseStateDBOnly = false
+		page, err = call[threadPage](a.client, "thread/list", params)
+	}
 	if err != nil {
 		return err
 	}
+	page.scanAndRepair = !params.UseStateDBOnly
 	page.compact()
 	if cursor != "" {
 		page.Data = slices.DeleteFunc(page.Data, func(t thread) bool { return a.history.contains(t.ID) })
