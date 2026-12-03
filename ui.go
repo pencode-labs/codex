@@ -97,8 +97,9 @@ func (a *agent) composerAction() string {
 func (a *agent) composerView() *peb.EditorView {
 	b := markup.Acquire()
 	defer b.Release()
-	bindings := make([]peb.EditorBinding, 0, 16)
 	b.Open("main", "class", "codex-workspace", "data-pencode-layout", "fill")
+	bindings := a.renderHistory(b, make([]peb.EditorBinding, 0, 16+2*len(a.history.Data)))
+	historyBindings := len(bindings)
 	pane := b.Open("section", "class", "codex-chat-pane")
 	key := ""
 	if a.selected != nil {
@@ -234,9 +235,7 @@ func (a *agent) composerView() *peb.EditorView {
 	}
 	b.End()
 	b.End()
-	bindings = append(bindings, peb.EditorBinding{Ref: "new", Kind: "click"}, peb.EditorBinding{Ref: "refresh-history", Kind: "click"})
-	a.composerBindings = bindings
-	bindings = a.renderHistory(b, bindings)
+	a.composerBindings = bindings[historyBindings:]
 	b.End()
 	document, chatPane := b.StringWithSubtree(pane)
 	a.chatPaneHTML = chatPane
@@ -247,15 +246,15 @@ func (a *agent) historyView() *peb.EditorView {
 	b := markup.Acquire()
 	defer b.Release()
 	b.Open("main", "class", "codex-workspace", "data-pencode-layout", "fill")
+	bindings := a.renderHistory(b, make([]peb.EditorBinding, 0, len(a.composerBindings)+2*len(a.history.Data)+3))
 	b.Embed(a.chatPaneHTML)
-	bindings := make([]peb.EditorBinding, len(a.composerBindings), len(a.composerBindings)+2*len(a.history.Data)+1)
-	copy(bindings, a.composerBindings)
-	bindings = a.renderHistory(b, bindings)
+	bindings = append(bindings, a.composerBindings...)
 	b.End()
 	return &peb.EditorView{HTML: b.String(), CSS: chatCSS, Events: bindings}
 }
 
 func (a *agent) renderHistory(b *markup.Builder, bindings []peb.EditorBinding) []peb.EditorBinding {
+	bindings = append(bindings, peb.EditorBinding{Ref: "new", Kind: "click"}, peb.EditorBinding{Ref: "refresh-history", Kind: "click"})
 	b.Open("aside", "class", "codex-sidebar", "aria-label", "历史会话")
 	b.Open("section", "class", "codex-history")
 
