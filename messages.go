@@ -80,6 +80,9 @@ func (c *conversation) clearServerHistory() {
 func (c *conversation) confirmMessage(item threadItem) {
 	byID := c.itemIndex()
 	if i := byID[item.ClientID]; i != nil && i.pending {
+		if c.editing == i {
+			c.cancelEdit()
+		}
 		if existing := byID[item.ID]; existing != nil && existing != i {
 			c.removePendingMessage(i)
 			i.pending = false
@@ -111,39 +114,88 @@ func (i *chatItem) renderMessageActions(b *markup.Builder) {
 	b.End()
 }
 
+func (i *chatItem) renderSendError(b *markup.Builder, bindings []peb.EditorBinding, editing bool) []peb.EditorBinding {
+	ref := "send-error/" + i.data.ID
+	b.Open("div", "class", "codex-send-feedback")
+	b.Open("div", "class", "codex-send-feedback-row")
+	b.TextElement("span", "发送失败", "class", "codex-send-error", "role", "alert")
+	b.TextElement("button", "错误详情", "type", "button", "data-ref", ref, "aria-expanded", strconv.FormatBool(i.expanded))
+	bindings = append(bindings, peb.EditorBinding{Ref: ref, Kind: "click"})
+	if !editing {
+		bindings = actionButton(b, bindings, "edit-message/"+i.data.ID, "编辑并重发")
+	}
+	b.End()
+	if i.expanded {
+		const limit = 4096
+		detail := i.sendError
+		if len(detail) > limit {
+			detail = strings.ToValidUTF8(detail[:limit], "") + "…"
+		}
+		b.TextElement("pre", detail, "data-pencode-preserve-whitespace", "")
+	}
+	b.End()
+	return bindings
+}
+
+func (i *chatItem) editableText() string {
+	if i.sendError != "" {
+		return i.sendPrompt
+	}
+	return i.text.String()
+}
+
+func (c *conversation) canUpdateEdit() bool {
+	return c != nil && c.editing != nil && (!c.busy || c.editing.sendError != "")
+}
+
 func (c *conversation) renderMessageEditor(b *markup.Builder, bindings []peb.EditorBinding) []peb.EditorBinding {
-	b.Open("section", "class", "codex-message codex-user codex-user-editing", "aria-label", "编辑消息", "data-ref", "message/"+c.editing.data.ID, "data-pencode-region", "")
+	i := c.editing
+	b.Open("section", "class", "codex-message codex-user codex-user-editing", "aria-label", "编辑消息", "data-ref", "message/"+i.data.ID, "data-pencode-region", "")
 	b.Open("form", "class", "codex-user-bubble", "data-ref", "message-edit-form", "data-pencode-focus", "message-edit-text")
-	field := b.TextElement("textarea", c.editDraft, "class", "codex-message-editor", "data-ref", "message-edit-text", "data-pencode-autosize", "", "data-pencode-submit-on-enter", "message-edit-form", "data-pencode-caret", strconv.Itoa(utf8.RuneCountInString(c.editing.text.String()))+":"+strconv.FormatUint(c.editRevision, 10), "rows", "2", "aria-label", "编辑消息")
+	label := "发送"
+	if i.sendError != "" {
+		label = "重新发送"
+		bindings = i.renderImages(b, bindings)
+		if len(i.sendFiles) != 0 {
+			b.Open("div", "class", "codex-attachments", "aria-label", "附加文件")
+			for _, path := range i.sendFiles {
+				b.TextElement("span", path, "class", "codex-muted")
+			}
+			b.End()
+		}
+	}
+	field := b.TextElement("textarea", c.editDraft, "class", "codex-message-editor", "data-ref", "message-edit-text", "data-pencode-autosize", "", "data-pencode-submit-on-enter", "message-edit-form", "data-pencode-caret", strconv.Itoa(utf8.RuneCountInString(i.editableText()))+":"+strconv.FormatUint(c.editRevision, 10), "rows", "2", "aria-label", "编辑消息")
 	b.Open("div", "class", "codex-message-edit-footer")
 	cancel := b.TextElement("button", "取消", "type", "button", "data-ref", "message-edit-cancel")
-	send := b.TextElement("button", "发送", "type", "submit", "class", "codex-message-edit-send")
-	if c.busy {
+	send := b.TextElement("button", label, "type", "submit", "class", "codex-message-edit-send")
+	if !c.canUpdateEdit() {
 		field.SetAttr("disabled", "")
 		cancel.SetAttr("disabled", "")
 		send.SetAttr("disabled", "")
 	}
 	b.End()
 	b.End()
+	if i.sendError != "" {
+		bindings = i.renderSendError(b, bindings, true)
+	}
 	b.End()
 	return append(bindings, peb.EditorBinding{Ref: "message-edit-text", Kind: "input"}, peb.EditorBinding{Ref: "message-edit-form", Kind: "submit"}, peb.EditorBinding{Ref: "message-edit-cancel", Kind: "click"})
 }
 
 func (a *agent) editMessage(id string) error {
 	c := a.selected
-	if c == nil || c.busy {
+	if c == nil {
 		return nil
 	}
-	for _, i := range c.items {
-		if i.data.ID == id && i.data.Type == "userMessage" && !i.pending && i.files != nil && i.files.id != "" {
-			c.cancelEdit()
-			c.editing, c.editDraft = i, i.text.String()
-			c.editRevision++
-			c.dirty = true
-			a.dismissCompletion()
-			return nil
-		}
+	i := c.itemIndex()[id]
+	if i == nil || i.data.Type != "userMessage" || i.sendError == "" && (c.busy || i.pending || i.files == nil || i.files.id == "") {
+		return nil
 	}
+	c.cancelEdit()
+	c.editing, c.editDraft = i, i.editableText()
+	c.editRevision++
+	c.dirty = true
+	a.dismissCompletion()
 	return nil
 }
 
@@ -203,6 +255,12 @@ func (a *agent) sendEditedMessage() error {
 	c := a.selected
 	if c == nil || c.editing == nil {
 		return nil
+	}
+	if i := c.editing; i.sendError != "" {
+		if strings.TrimSpace(c.editDraft) == "" && len(i.images) == 0 && len(i.sendFiles) == 0 {
+			return fmt.Errorf("消息不能为空")
+		}
+		return a.sendMessage(c, c.editDraft, i.sendFiles, i.images, i)
 	}
 	if c.busy {
 		return fmt.Errorf("当前会话正在工作，请等待完成或点击停止")

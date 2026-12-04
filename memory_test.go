@@ -33,7 +33,7 @@ func TestColdConversationBudgetPreservesLiveState(t *testing.T) {
 			continue
 		}
 		if len(c.items) != 0 {
-			bytes += c.transcriptBytes()
+			bytes += c.reloadableTranscriptBytes()
 			count++
 			if c.items[0].html != "" {
 				t.Fatal("inactive conversation retained paint")
@@ -66,14 +66,17 @@ func TestLargeClosedConversationReloadsHistory(t *testing.T) {
 	for range 12 {
 		c.items = append(c.items, newChatItem(threadItem{Type: "agentMessage", Text: strings.Repeat("x", 128<<10)}, true))
 	}
+	failed := newChatItem(threadItem{ID: "failed", Type: "userMessage", Text: "retry me"}, true)
+	failed.pending, failed.sendError, failed.sendPrompt = true, "connection closed", "retry me"
+	c.items = append(c.items, failed)
 	if err := a.closeWorkspace(); err != nil {
 		t.Fatal(err)
 	}
-	if c.loaded || len(c.items) != 0 || c.draft != "keep draft" {
-		t.Fatal("closed transcript was not unloaded independently of its draft")
+	if c.loaded || len(c.items) != 1 || c.items[0] != failed || c.draft != "keep draft" {
+		t.Fatal("unloading the transcript discarded an unsent message or the draft")
 	}
 	a.workspaceOpen = true
-	if err := a.resume(c.ID); err != nil || a.selected != c || !c.loaded || len(c.items) == 0 || c.draft != "keep draft" {
+	if err := a.resume(c.ID); err != nil || a.selected != c || !c.loaded || len(c.items) <= 1 || c.itemIndex()[failed.data.ID] != failed || c.draft != "keep draft" {
 		t.Fatal("unloaded history did not restore", err)
 	}
 }

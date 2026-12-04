@@ -575,7 +575,7 @@ func (i *chatItem) render(b *markup.Builder, root, scope string) {
 		section.SetAttr("data-pencode-region", "")
 	}
 	if i.data.Type == "userMessage" {
-		i.renderImages(b)
+		i.linkBindings = i.renderImages(b, i.linkBindings)
 		if i.text.Len() > 0 {
 			b.Open("div", "class", "codex-user-bubble")
 		}
@@ -640,7 +640,7 @@ func (i *chatItem) render(b *markup.Builder, root, scope string) {
 			b.End()
 		}
 		if i.sendError != "" {
-			b.TextElement("p", "发送失败 · "+i.sendError, "class", "codex-send-error codex-status", "role", "alert")
+			i.linkBindings = i.renderSendError(b, i.linkBindings, false)
 		}
 		i.renderMessageActions(b)
 	}

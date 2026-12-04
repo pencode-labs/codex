@@ -15,11 +15,12 @@ func (a *agent) trimConversations() {
 			}
 			c.itemsByID = nil
 			c.releasePaintBefore(len(c.items))
-			if len(c.items) == 0 {
+			size := c.reloadableTranscriptBytes()
+			if size == 0 {
 				continue
 			}
 			count++
-			bytes += c.transcriptBytes()
+			bytes += size
 			if oldest == nil || c.viewed < oldest.viewed {
 				oldest = c
 			}
@@ -27,16 +28,20 @@ func (a *agent) trimConversations() {
 		if count <= 4 && bytes <= 1<<20 {
 			return
 		}
-		oldest.items, oldest.progress, oldest.files = nil, nil, nil
+		oldest.clearServerHistory()
+		oldest.progress, oldest.files = nil, nil
 		oldest.cursor, oldest.loaded = "", false
 	}
 }
 
-func (c *conversation) transcriptBytes() int {
-	bytes := cap(c.items) * int(unsafe.Sizeof((*chatItem)(nil)))
+func (c *conversation) reloadableTranscriptBytes() int {
+	bytes := 0
 	var files *turnFiles
 	for _, item := range c.items {
-		bytes += int(unsafe.Sizeof(chatItem{})) + item.text.Cap() + item.output.Cap() + len(item.data.Command)
+		if item.sendError != "" {
+			continue
+		}
+		bytes += int(unsafe.Sizeof((*chatItem)(nil))) + int(unsafe.Sizeof(chatItem{})) + item.text.Cap() + item.output.Cap() + len(item.data.Command)
 		for _, change := range item.data.Changes {
 			bytes += len(change.Diff)
 		}

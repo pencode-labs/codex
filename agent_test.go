@@ -807,7 +807,8 @@ func TestAgentPEBWorkflow(t *testing.T) {
 	addFile(attachment)
 	event("composer", "click", "send", "")
 	ui = waitUI("composer", "发送失败")
-	if !strings.Contains(ui.View.HTML, "fixture failure") || !strings.Contains(ui.View.HTML, `class="codex-message codex-user"`) ||
+	if !strings.Contains(ui.View.HTML, "编辑并重发") || strings.Contains(ui.View.HTML, "fixture failure") ||
+		!strings.Contains(ui.View.HTML, `class="codex-message codex-user"`) ||
 		strings.Contains(ui.View.HTML, html.EscapeString(failedDraft)+"</textarea>") {
 		t.Fatal("failed request was not retained and marked in the transcript", ui.View.HTML)
 	}

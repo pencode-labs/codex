@@ -10,12 +10,82 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/pencode-labs/pencode/peb"
 )
+
+func TestFailedSendReconnectsThroughProxy(t *testing.T) {
+	var sends atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		for {
+			_, data, err := conn.Read(t.Context())
+			if err != nil {
+				return
+			}
+			var request envelope
+			if err := json.Unmarshal(data, &request); err != nil {
+				t.Error(err)
+				return
+			}
+			var result string
+			switch request.Method {
+			case "initialize":
+				result = `{}`
+			case "initialized":
+				continue
+			case "thread/start", "thread/resume":
+				result = `{"thread":{"id":"thread","name":"task"}}`
+			case "thread/turns/list":
+				result = `{"data":[]}`
+			case "turn/start":
+				if sends.Add(1) == 1 {
+					return
+				}
+				if !strings.Contains(string(request.Params), `"text":"modified task"`) {
+					t.Error("retry sent the wrong input", string(request.Params))
+				}
+				result = `{"turn":{"id":"turn","status":"inProgress"}}`
+			default:
+				t.Error("unexpected request", request.Method)
+				return
+			}
+			data, _ = json.Marshal(envelope{ID: request.ID, Result: json.RawMessage(result)})
+			if conn.Write(t.Context(), websocket.MessageText, data) != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+	a := &agent{
+		ctx: t.Context(), context: peb.ActionContext{ProjectPath: t.TempDir()}, conversations: make(map[string]*conversation),
+		serverURL: "unix://", executablePath: fixtureExecutable(t),
+	}
+	t.Setenv("PENCODE_CODEX_PROXY_URL", "ws"+strings.TrimPrefix(server.URL, "http"))
+	t.Cleanup(a.closeClient)
+	a.setDraft("original task")
+	if err := a.send(); err != nil || a.selected == nil || len(a.selected.items) != 1 || a.selected.items[0].sendError == "" || sends.Load() != 1 {
+		t.Fatal("proxy disconnect did not leave a failed message for manual retry", err)
+	}
+	c := a.selected
+	failed := c.items[0]
+	questionEvent(t, a, "edit-message/"+failed.data.ID, "click", "")
+	questionEvent(t, a, "message-edit-text", "input", "modified task")
+	questionEvent(t, a, "message-edit-form", "submit", "")
+	if a.selected != c || c.editing != nil || !c.busy || len(c.items) != 1 || c.items[0].sendError != "" || sends.Load() != 2 {
+		t.Fatal("editing did not reconnect and resend in the same conversation")
+	}
+}
 
 func TestSharedEndpointSelectionAndAuthentication(t *testing.T) {
 	for _, proxy := range []bool{false, true} {

@@ -148,7 +148,11 @@
 .codex-message-actions { position: absolute; bottom: 0; right: 0; display: flex; align-items: center; gap: 6px; height: 28px; color: var(--vscode-descriptionForeground); opacity: 0; pointer-events: none; }
 .codex-user:hover .codex-message-actions, .codex-user:focus-within .codex-message-actions { opacity: 1; pointer-events: auto; }
 .codex-message-time { margin-right: 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
-.codex-send-error { margin: 4px 0 0; font-size: 12px; text-align: right; }
+.codex-send-feedback { margin-top: 6px; padding: 6px 8px; border: 1px solid var(--vscode-editorWidget-border); border-radius: 10px; background: var(--vscode-editorWidget-background); font-size: 12px; text-align: left; }
+.codex-send-feedback-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.codex-send-error { margin-right: auto; color: var(--vscode-errorForeground); font-weight: 500; }
+.codex-send-feedback button { padding: 2px 6px; font: inherit; }
+.codex-chat .codex-send-feedback pre { max-height: 144px; margin: 6px 0 0; padding: 6px 8px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .codex-chat-running .codex-message-edit { display: none; }
 .codex-user-editing { width: 100%; max-width: 100%; }
 .codex-message-editor { display: block; box-sizing: border-box; width: 100%; min-height: 48px; max-height: 280px; margin: 0; padding: 0; resize: none; overflow-y: auto; border: 0; outline: none; color: var(--vscode-input-foreground); background: transparent; font-family: ui; font-size: 14px; line-height: 1.7; scrollbar-width: thin; scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }

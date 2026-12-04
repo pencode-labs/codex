@@ -186,13 +186,18 @@ func TestFailedImageSendStaysInNewChat(t *testing.T) {
 		t.Fatal("failed thread creation did not retain the message locally", err)
 	}
 	view := a.composerView()
-	if !strings.Contains(view.HTML, "发送失败") || !strings.Contains(view.HTML, "thread unavailable") || !strings.Contains(view.HTML, `alt="已发送图片"`) {
-		t.Fatal("new chat did not show the failed image and reason", view.HTML)
+	if !strings.Contains(view.HTML, "编辑并重发") || strings.Contains(view.HTML, "thread unavailable") || !strings.Contains(view.HTML, `alt="已发送图片"`) {
+		t.Fatal("new chat did not show the failed image and retry action with details collapsed", view.HTML)
 	}
 	failed := a.selected.items[0]
-	a.setDraft("next")
-	if err := a.send(); err != nil || a.selected.ID != "new" || len(a.selected.items) != 2 || a.selected.items[0] != failed {
-		t.Fatal("thread creation discarded the previous failed message", err)
+	a.setDraft("separate draft")
+	a.addAttachment("separate.go")
+	questionEvent(t, a, "edit-message/"+failed.data.ID, "click", "")
+	questionEvent(t, a, "message-edit-text", "input", "modified task")
+	questionEvent(t, a, "message-edit-form", "submit", "")
+	if a.selected.ID != "new" || a.selected.draft != "separate draft" || len(a.attachments[a.attachmentScope()]) != 1 ||
+		len(a.selected.items) != 1 || a.selected.items[0].text.String() != "modified task" || len(a.selected.items[0].images) != 1 {
+		t.Fatal("retry in a new chat lost its prompt, image or separate draft")
 	}
 }
 

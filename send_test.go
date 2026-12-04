@@ -228,13 +228,14 @@ func TestFollowupThinkingBeforeAcknowledgement(t *testing.T) {
 	}
 }
 
-func TestRejectedSteerKeepsMessageAndAttachmentsInHistory(t *testing.T) {
+func TestFailedFollowupCanBeEditedAndResent(t *testing.T) {
 	a, c, output := asyncQuestionFixture(t)
 	c.Name = "task"
 	a.publisher = &capturedUI{}
 	a.workspaceOpen = true
 	a.addAttachment("context.go")
-	if err := a.pasteImage(peb.EditorEvent{InputType: "image/png", Data: testImageURL(t), Value: c.draft}); err != nil {
+	originalImage := testImageURL(t)
+	if err := a.pasteImage(peb.EditorEvent{InputType: "image/png", Data: originalImage, Value: c.draft}); err != nil {
 		t.Fatal(err)
 	}
 	a.client.messages <- envelope{ID: json.RawMessage(`1`), Error: &rpcError{Code: -32600, Message: "Turn mismatch"}}
@@ -243,14 +244,36 @@ func TestRejectedSteerKeepsMessageAndAttachmentsInHistory(t *testing.T) {
 		t.Fatal("rejected followup retained composer input or started another turn")
 	}
 	failed := c.items[len(c.items)-1]
-	if ui := a.publisher.(*capturedUI).ui; ui.Kind != peb.EditorTab || !strings.Contains(ui.View.HTML, "Turn mismatch") ||
+	if ui := a.publisher.(*capturedUI).ui; ui.Kind != peb.EditorTab || !strings.Contains(ui.View.HTML, "编辑并重发") ||
+		strings.Contains(ui.View.HTML, "Turn mismatch") ||
 		!strings.Contains(failed.text.String(), "context.go") || len(failed.images) != 1 {
-		t.Fatal("send failure did not retain the message, attachments and error", ui)
+		t.Fatal("failed followup lost attachments or exposed the raw error", ui)
 	}
-	a.setDraft("next followup")
+	questionEvent(t, a, "send-error/"+failed.data.ID, "click", "")
+	if view := a.composerView(); !strings.Contains(view.HTML, "Turn mismatch") {
+		t.Fatal("error details did not show the server error", view.HTML)
+	}
+	a.setDraft("separate draft")
+	a.addAttachment("other.go")
+	questionEvent(t, a, "edit-message/"+failed.data.ID, "click", "")
+	view := a.composerView()
+	validateBindings(t, view)
+	if c.editDraft != "保留草稿" || !strings.Contains(view.HTML, "重新发送") || !strings.Contains(view.HTML, "context.go") || !strings.Contains(view.HTML, `alt="已发送图片"`) {
+		t.Fatal("failed message did not open for editing with its original attachments", view.HTML)
+	}
+	questionEvent(t, a, "message-edit-text", "input", "edited followup")
+	output.Reset()
 	a.client.messages <- envelope{ID: json.RawMessage(`2`), Result: json.RawMessage(`{"turnId":"turn"}`)}
-	questionEvent(t, a, "send", "click", "")
-	if c.draft != "" || len(a.images) != 0 || len(a.attachments) != 0 {
-		t.Fatal("retry did not recover after a rejected send")
+	questionEvent(t, a, "message-edit-form", "submit", "")
+	if c.editing != nil || c.draft != "separate draft" || len(a.attachments[a.attachmentScope()]) != 1 || !c.busy || c.itemIndex()[failed.data.ID] != nil {
+		t.Fatal("retry disturbed the draft or retained the replaced failure")
+	}
+	var request struct {
+		Method string
+		Params struct{ Input []input }
+	}
+	if err := json.Unmarshal(output.Bytes(), &request); err != nil || request.Method != "turn/steer" || len(request.Params.Input) != 2 ||
+		request.Params.Input[0].Text != attachmentPrompt("edited followup", []string{"context.go"}) || request.Params.Input[1].URL != originalImage {
+		t.Fatal("edited retry did not send the original attachments in the active turn", err, output.String())
 	}
 }

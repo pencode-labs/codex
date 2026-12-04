@@ -17,9 +17,9 @@ import (
 
 type imageAttachment struct{ url, preview string }
 
-func (i *chatItem) renderImages(b *markup.Builder) {
+func (i *chatItem) renderImages(b *markup.Builder, bindings []peb.EditorBinding) []peb.EditorBinding {
 	if len(i.images) == 0 {
-		return
+		return bindings
 	}
 	b.Open("div", "class", "codex-message-images", "aria-label", "消息图片")
 	for index, image := range i.images {
@@ -31,9 +31,10 @@ func (i *chatItem) renderImages(b *markup.Builder) {
 		b.Open("button", "class", "codex-message-image", "type", "button", "data-ref", ref, "title", "预览图片", "aria-haspopup", "dialog", "aria-label", "预览已发送图片 "+strconv.Itoa(index+1))
 		b.Element("img", "src", image.preview, "alt", "已发送图片")
 		b.End()
-		i.linkBindings = append(i.linkBindings, peb.EditorBinding{Ref: ref, Kind: "click"})
+		bindings = append(bindings, peb.EditorBinding{Ref: ref, Kind: "click"})
 	}
 	b.End()
+	return bindings
 }
 
 func imagePreview(source string, limit int) (string, error) {

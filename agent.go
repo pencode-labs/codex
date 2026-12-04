@@ -105,9 +105,11 @@ type chatItem struct {
 	detailRef     string
 	groupRef      string
 	sendError     string
+	sendPrompt    string
 	text, output  strings.Builder
 	images        []imageAttachment
 	linkBindings  []peb.EditorBinding
+	sendFiles     []string
 	data          threadItem
 	liveOrder     int
 	expanded      bool
@@ -396,10 +398,9 @@ func (a *agent) closeClient() {
 
 func (a *agent) disconnected() {
 	a.client.close()
-	err := a.client.err
 	a.client = nil
 	a.models, a.modelsLoaded = nil, false
-	a.status = fmt.Sprintf("Codex 连接已断开：%v。重新发送或打开历史可重连。", err)
+	a.status = "Codex 连接已断开，重新发送或打开历史会话可重连。"
 	for _, c := range a.conversations {
 		c.finishProgress(turn{}, time.Now())
 		c.loaded = false
@@ -407,7 +408,7 @@ func (a *agent) disconnected() {
 		a.setBusy(c, false)
 		c.turnID = ""
 		c.requests = nil
-		c.status = a.status
+		c.status, c.syncError = a.status, ""
 		c.dirty = true
 	}
 	a.workspaceDirty, a.historyDirty = true, true
@@ -539,7 +540,7 @@ func (a *agent) handleCommand(cmd command) error {
 		if e.Event.Ref == "prompt" {
 			a.setDraft(e.Event.Value)
 			a.updateCompletion(e.Event)
-		} else if c != nil && e.Event.Ref == "message-edit-text" && c.editing != nil && !c.busy {
+		} else if e.Event.Ref == "message-edit-text" && c.canUpdateEdit() {
 			c.editDraft = e.Event.Value
 		}
 	case "completion":
@@ -561,7 +562,7 @@ func (a *agent) handleCommand(cmd command) error {
 	case "click":
 		switch e.Event.Ref {
 		case "message-edit-cancel":
-			if c != nil && !c.busy {
+			if c.canUpdateEdit() {
 				c.cancelEdit()
 			}
 			return nil
@@ -668,6 +669,12 @@ func (a *agent) toggleTranscript(ref string) bool {
 			p.expanded = !p.expanded
 			c.dirty = true
 		}
+	case "send-error":
+		if item := c.itemIndex()[id]; item != nil && item.sendError != "" {
+			item.expanded = !item.expanded
+			item.html = ""
+			c.dirty = true
+		}
 	case "wrap-code":
 		for _, item := range c.items {
 			if !slices.Contains(item.linkBindings, peb.EditorBinding{Ref: ref, Kind: "click"}) {
@@ -741,12 +748,11 @@ func shortTitle(text string) string {
 	return text
 }
 
-func (a *agent) send() (err error) {
+func (a *agent) send() error {
 	a.dismissCompletion()
 	c := a.selected
-	prompt := a.drafts[a.context.ProjectPath]
+	prompt := a.draft()
 	if c != nil {
-		prompt = c.draft
 		a.context = c.context
 	}
 	scope := a.attachmentScope()
@@ -755,20 +761,32 @@ func (a *agent) send() (err error) {
 	if strings.TrimSpace(prompt) == "" && len(files) == 0 && len(images) == 0 {
 		return nil
 	}
+	return a.sendMessage(c, prompt, files, images, nil)
+}
+
+func (a *agent) stageMessage(text string, images []imageAttachment) *chatItem {
+	i := newChatItem(threadItem{ID: rand.Text(), Type: "userMessage", Text: text}, true)
+	i.sentAt, i.images, i.pending = time.Now(), images, true
+	a.sending = i
+	return i
+}
+
+func (a *agent) sendMessage(c *conversation, prompt string, files []string, images []imageAttachment, retry *chatItem) (err error) {
 	if c != nil && c.busy && c.observing {
 		return fmt.Errorf("任务正在其他客户端执行，请等待完成或在原客户端停止")
 	}
 	text := attachmentPrompt(prompt, files)
-	clientID := rand.Text()
-	message := newChatItem(threadItem{ID: clientID, Type: "userMessage", Text: text}, true)
-	message.sentAt, message.images, message.pending = time.Now(), images, true
-	a.sending = message
-	// The host restores local edits by control ID. Start the next draft in
-	// a fresh control so a transcript refresh cannot restore the sent text.
-	a.promptID = codexPromptID + "-" + clientID
-	a.replaceDraft("", 0)
-	delete(a.attachments, scope)
-	delete(a.images, scope)
+	scope := a.attachmentScope()
+	var message *chatItem
+	if retry == nil {
+		message = a.stageMessage(text, images)
+		// Start the next draft in a fresh control so a transcript refresh
+		// cannot restore the sent text from the host's local edits.
+		a.promptID = codexPromptID + "-" + message.data.ID
+		a.replaceDraft("", 0)
+		delete(a.attachments, scope)
+		delete(a.images, scope)
+	}
 	defer func() {
 		preparing := a.sending != nil
 		a.sending = nil
@@ -776,7 +794,13 @@ func (a *agent) send() (err error) {
 			return
 		}
 		fmt.Fprintln(stderrWriter, err)
-		if message.pending {
+		if message == nil {
+			if retry.pending {
+				retry.sendError, retry.html = err.Error(), ""
+				c.dirty = true
+				a.flush()
+			}
+		} else if message.pending {
 			if c == nil {
 				c = &conversation{context: a.context, loaded: true}
 				a.selectConversation(c)
@@ -792,7 +816,8 @@ func (a *agent) send() (err error) {
 			} else if message.progress != nil {
 				message.progress.expanded = true
 			}
-			message.sendError, message.html = err.Error(), ""
+			message.sendError, message.sendPrompt, message.sendFiles = err.Error(), prompt, files
+			message.html = ""
 			c.dirty = true
 			a.flush()
 		}
@@ -812,7 +837,16 @@ func (a *agent) send() (err error) {
 			return err
 		}
 		if c != nil {
-			started.items = c.items
+			started.items, started.draft = c.items, c.draft
+			newScope := a.attachmentScope()
+			if pending := a.attachments[scope]; len(pending) != 0 {
+				a.attachments[newScope] = pending
+				delete(a.attachments, scope)
+			}
+			if pending := a.images[scope]; len(pending) != 0 {
+				a.images[newScope] = pending
+				delete(a.images, scope)
+			}
 		}
 		c = started
 		delete(a.drafts, scope.project)
@@ -825,6 +859,14 @@ func (a *agent) send() (err error) {
 		}
 	}
 	c.cancelEdit()
+	if retry != nil {
+		// Resume may discover that the previous request reached the server.
+		if !retry.pending {
+			return nil
+		}
+		c.removePendingMessage(retry)
+		message = a.stageMessage(text, images)
+	}
 	a.turnInputs = append(a.turnInputs[:0], input{Type: "text", Text: text})
 	for _, image := range images {
 		a.turnInputs = append(a.turnInputs, input{Type: "image", URL: image.url})
@@ -1158,6 +1200,10 @@ func (a *agent) readHistory(c *conversation) error {
 		for _, item := range t.Items {
 			if byID[item.ID] == nil {
 				if local := byID[item.ClientID]; local != nil && local.pending {
+					local.pending = false
+					if c.editing == local {
+						c.cancelEdit()
+					}
 					c.removePendingMessage(local)
 				}
 				if !files.complete {
@@ -1201,7 +1247,7 @@ func newChatItem(item threadItem, complete bool) *chatItem {
 func (i *chatItem) replace(item threadItem, complete bool) {
 	sameImage := item.Type == "imageView" && i.data.Type == "imageView" && item.Path == i.data.Path
 	i.data, i.complete, i.pending = item, complete, false
-	i.sendError = ""
+	i.sendError, i.sendPrompt, i.sendFiles = "", "", nil
 	if i.questions == nil && item.Type == "agentMessage" && len(item.Questions) > 0 {
 		i.questions = newAsyncQuestions(item.ID, item.Questions)
 	}

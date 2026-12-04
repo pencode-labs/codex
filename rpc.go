@@ -431,6 +431,9 @@ func call[T any](c *rpcClient, method string, params any) (result T, err error) 
 		Method string `json:"method"`
 		ID     uint64 `json:"id"`
 	}{ID: id, Method: method, Params: params}); err != nil {
+		if c.cancel != nil {
+			c.cancel()
+		}
 		return result, err
 	}
 	for {
@@ -446,6 +449,9 @@ func call[T any](c *rpcClient, method string, params any) (result T, err error) 
 			return result, fmt.Errorf("%s: %w", method, context.DeadlineExceeded)
 		case message, ok := <-c.messages:
 			if !ok {
+				if c.cancel != nil {
+					c.cancel()
+				}
 				if c.err != nil {
 					return result, c.err
 				}

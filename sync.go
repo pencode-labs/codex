@@ -187,6 +187,12 @@ func (a *agent) reconcileObserved(c *conversation, turns []turn) {
 			c.files, c.progress = files, progress
 		}
 	}
+	for _, i := range old[prefix:] {
+		if i.sendError != "" {
+			i.progress, i.files = nil, nil
+			updated = append(updated, i)
+		}
+	}
 	c.replaceItemTail(prefix, updated...)
 	c.resolvePastQuestions()
 	changed := latest.ID != c.observedTurn || latest.Status != c.observedStatus
