@@ -268,7 +268,8 @@
 	from { transform: rotate(0deg); }
 	to { transform: rotate(360deg); }
 }
-.codex-history-list > button { padding: 5px 10px; border: 0; border-radius: 8px; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+.codex-history-list > button { padding: 5px 10px; border: 0; border-radius: 8px; color: var(--vscode-descriptionForeground); background: transparent; }
+.codex-history-list > button:enabled:hover { background: var(--vscode-list-hoverBackground); }
 .codex-history button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 .codex-history-list { flex: 1; min-height: 0; padding-right: 10px; overflow: auto; }
 .codex-history-entry { position: relative; display: flex; align-items: center; min-width: 0; }
