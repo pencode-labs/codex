@@ -516,7 +516,12 @@ func (c *conversation) renderItems(b *markup.Builder, bindings []peb.EditorBindi
 			continue
 		}
 		if c.editing == i {
-			bindings = c.renderMessageEditor(b, bindings)
+			if message := c.editSending; message != nil {
+				message.render(b, c.context.ProjectPath, fmt.Sprintf("%p", message))
+				bindings = append(bindings, message.linkBindings...)
+			} else {
+				bindings = c.renderMessageEditor(b, bindings)
+			}
 		} else {
 			b.Embed(i.html)
 			bindings = append(bindings, i.linkBindings...)

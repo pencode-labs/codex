@@ -147,16 +147,36 @@ func TestUserMessageActionsAndInlineEdit(t *testing.T) {
 
 func TestEditedMessageRevertsOnceAndRetriesWithOriginalAttachments(t *testing.T) {
 	a, c, output := messageEditFixture(t,
+		envelope{Method: "test/before-edit-lookup"},
 		envelope{ID: json.RawMessage(`1`), Result: json.RawMessage(`{"data":[],"nextCursor":"next"}`)},
 		envelope{ID: json.RawMessage(`2`), Result: json.RawMessage(`{"data":[{"turnId":"edit-turn","item":{"id":"target\"","type":"userMessage","content":[{"type":"text","text":"original"},{"type":"image","url":"https://example.com/original.png"},{"type":"skill","name":"review","path":"/skills/review"}]}}]}`)},
 		envelope{ID: json.RawMessage(`3`), Result: json.RawMessage(`{"thread":{"id":"thread"},"turnsBackwardsCursor":"retained"}`)},
 		envelope{ID: json.RawMessage(`4`), Result: json.RawMessage(`{"data":[{"id":"prior-turn","status":"completed","items":[{"id":"prior","type":"userMessage","text":"prior prompt"}]}],"nextCursor":"fresh-cursor"}`)},
+		envelope{Method: "test/before-turn-start"},
 		envelope{ID: json.RawMessage(`5`), Error: &rpcError{Code: -32000, Message: "retry"}},
 		envelope{Method: "turn/started", Params: json.RawMessage(`{"threadId":"thread","turn":{"id":"replacement","status":"inProgress"}}`)},
 		envelope{Method: "error", Params: json.RawMessage(`{"threadId":"thread","turnId":"replacement","willRetry":true,"error":{"message":"Reconnecting... 2/5","additionalDetails":"stream closed before response.completed"}}`)},
-		envelope{Method: "item/completed", Params: json.RawMessage(`{"threadId":"thread","item":{"id":"new-user","type":"userMessage","content":[{"type":"text","text":"new prompt"}]}}`)},
 		envelope{ID: json.RawMessage(`6`), Result: json.RawMessage(`{"turn":{"id":"replacement","status":"inProgress"}}`)},
 	)
+	ui := &capturedUI{}
+	a.publisher, a.workspaceOpen = ui, true
+	a.client.handle = func(event envelope) {
+		switch event.Method {
+		case "test/before-edit-lookup", "test/before-turn-start", "turn/started":
+			if ui.ui.View == nil {
+				t.Fatal("no transcript was published before acknowledgement")
+			}
+			view := ui.ui.View.HTML
+			bubble := strings.Index(view, `<p>new prompt</p>`)
+			if bubble < 0 || strings.Contains(view, `data-ref="message-edit-form"`) {
+				t.Fatal("edited prompt was not shown as a message while waiting", view)
+			}
+			if event.Method != "test/before-edit-lookup" && (strings.Index(view, `aria-label="正在思考"`) < bubble || strings.Contains(view, "later prompt")) {
+				t.Fatal("replacement was not shown above progress after reverting", view)
+			}
+		}
+		a.onMessage(event)
+	}
 	if c.item("later", "agentMessage") != c.items[3] {
 		t.Fatal("lookup lost the existing later turn")
 	}
@@ -171,12 +191,27 @@ func TestEditedMessageRevertsOnceAndRetriesWithOriginalAttachments(t *testing.T)
 	if byID := c.itemIndex(); byID["later"] != nil || byID["reply"] != nil || byID[c.editing.data.ID] != c.editing {
 		t.Fatal("reverted turn left stale entries in the item index")
 	}
+	if !strings.Contains(ui.ui.View.HTML, `>new prompt</textarea>`) {
+		t.Fatal("failed send did not restore the published editor")
+	}
 	validateBindings(t, a.composerView())
 	if err := a.handleCommand(command{event: peb.UIEvent{ID: "composer", Event: peb.EditorEvent{Kind: "submit", Ref: "message-edit-form"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if c.editing != nil || len(c.items) != 2 || c.items[1].data.ID != "new-user" || c.draft != "keep composer draft" || !c.busy {
+	if c.editing != nil || len(c.items) != 2 || !c.items[1].pending || c.draft != "keep composer draft" || !c.busy {
 		t.Fatal("successful retry lost the replacement or composer draft")
+	}
+	pending := c.items[1]
+	echo, err := json.Marshal(struct {
+		ThreadID string     `json:"threadId"`
+		Item     threadItem `json:"item"`
+	}{c.ID, threadItem{ID: "new-user", ClientID: pending.data.ID, Type: "userMessage", Text: "new prompt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.onMessage(envelope{Method: "item/completed", Params: echo})
+	if len(c.items) != 2 || c.items[1] != pending || pending.data.ID != "new-user" || pending.pending {
+		t.Fatal("server echo did not confirm the existing bubble")
 	}
 	const retry = "Reconnecting... 2/5 — stream closed before response.completed"
 	if c.turnID != "replacement" || !strings.Contains(a.composerView().HTML, retry) {
@@ -196,6 +231,7 @@ func TestEditedMessageRevertsOnceAndRetriesWithOriginalAttachments(t *testing.T)
 			Method string
 			Params struct {
 				ThreadID, TurnID, BeforeTurnID, Cursor string
+				ClientID                               string `json:"clientUserMessageId"`
 				Input                                  []input
 			}
 		}
@@ -205,8 +241,8 @@ func TestEditedMessageRevertsOnceAndRetriesWithOriginalAttachments(t *testing.T)
 		if method == "thread/revert" && req.Params.BeforeTurnID != "edit-turn" {
 			t.Fatal("reverted from the wrong turn", req)
 		}
-		if method == "turn/start" && (len(req.Params.Input) != 3 || req.Params.Input[0].Text != "new prompt" || req.Params.Input[1].URL != "https://example.com/original.png" || req.Params.Input[2].Path != "/skills/review") {
-			t.Fatal("edited send lost original attachments", req)
+		if method == "turn/start" && (req.Params.ClientID == "" || len(req.Params.Input) != 3 || req.Params.Input[0].Text != "new prompt" || req.Params.Input[1].URL != "https://example.com/original.png" || req.Params.Input[2].Path != "/skills/review") {
+			t.Fatal("edited send lost its client ID or original attachments", req)
 		}
 	}
 }

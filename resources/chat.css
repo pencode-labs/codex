@@ -2,7 +2,7 @@
 .codex-chat-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .codex-transcript { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
 .codex-transcript, .codex-completion-list, .codex-history-list, .codex-activity-list, .codex-changes-list, .codex-chat pre, .codex-composer textarea { scrollbar-width: thin; scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
-.codex-sidebar { box-sizing: border-box; display: flex; flex-direction: column; flex: 0 0 auto; width: 28%; min-width: 240px; max-width: 340px; min-height: 0; margin: 12px; padding: 12px; overflow: hidden; border: 1px solid var(--vscode-editorGroup-border); border-radius: 14px; background: var(--vscode-sideBar-background); }
+.codex-sidebar { box-sizing: border-box; display: flex; flex-direction: column; flex: 0 0 auto; width: 25%; min-width: 224px; max-width: 310px; min-height: 0; margin: 12px; padding: 12px; overflow: hidden; border: 1px solid var(--vscode-editorGroup-border); border-radius: 14px; background: var(--vscode-sideBar-background); }
 .codex-chat-pane > .codex-composer { flex: 0 0 auto; padding-top: 12px; padding-bottom: 16px; }
 .codex-chat, .codex-composer { box-sizing: border-box; width: 100%; max-width: 860px; margin: 0 auto; padding-left: 40px; padding-right: 40px; color: var(--vscode-editor-foreground); font-size: 13px; line-height: 1.6; }
 .codex-chat { display: flex; flex-direction: column; padding-top: 24px; padding-bottom: 48px; font-family: ui; font-size: 14px; line-height: 1.7; }

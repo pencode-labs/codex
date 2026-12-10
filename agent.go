@@ -125,12 +125,13 @@ type approval struct {
 	params    json.RawMessage
 }
 type conversation struct {
-	itemsByID map[string]*chatItem
-	syncAfter time.Time
-	editing   *chatItem
-	titleJob  *titleJob
-	progress  *turnProgress
-	files     *turnFiles
+	itemsByID   map[string]*chatItem
+	syncAfter   time.Time
+	editing     *chatItem
+	editSending *chatItem
+	titleJob    *titleJob
+	progress    *turnProgress
+	files       *turnFiles
 	thread
 	observedTurn, observedStatus string
 	draft, turnID, cursor        string
@@ -764,10 +765,9 @@ func (a *agent) send() error {
 	return a.sendMessage(c, prompt, files, images, nil)
 }
 
-func (a *agent) stageMessage(text string, images []imageAttachment) *chatItem {
+func newPendingMessage(text string, images []imageAttachment) *chatItem {
 	i := newChatItem(threadItem{ID: rand.Text(), Type: "userMessage", Text: text}, true)
 	i.sentAt, i.images, i.pending = time.Now(), images, true
-	a.sending = i
 	return i
 }
 
@@ -779,7 +779,8 @@ func (a *agent) sendMessage(c *conversation, prompt string, files []string, imag
 	scope := a.attachmentScope()
 	var message *chatItem
 	if retry == nil {
-		message = a.stageMessage(text, images)
+		message = newPendingMessage(text, images)
+		a.sending = message
 		// Start the next draft in a fresh control so a transcript refresh
 		// cannot restore the sent text from the host's local edits.
 		a.promptID = codexPromptID + "-" + message.data.ID
@@ -864,8 +865,9 @@ func (a *agent) sendMessage(c *conversation, prompt string, files []string, imag
 		if !retry.pending {
 			return nil
 		}
-		c.removePendingMessage(retry)
-		message = a.stageMessage(text, images)
+		c.removeItem(retry)
+		message = newPendingMessage(text, images)
+		a.sending = message
 	}
 	a.turnInputs = append(a.turnInputs[:0], input{Type: "text", Text: text})
 	for _, image := range images {
@@ -920,7 +922,7 @@ func (a *agent) sendTurn(c *conversation, inputs []input) error {
 			if !message.pending {
 				return nil
 			}
-			c.removePendingMessage(message)
+			c.removeItem(message)
 			a.sending = message
 		}
 		return a.startTurn(c, inputs)
@@ -1204,7 +1206,7 @@ func (a *agent) readHistory(c *conversation) error {
 					if c.editing == local {
 						c.cancelEdit()
 					}
-					c.removePendingMessage(local)
+					c.removeItem(local)
 				}
 				if !files.complete {
 					files.add(item)

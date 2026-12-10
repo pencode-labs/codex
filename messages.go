@@ -55,7 +55,7 @@ func (i *chatItem) setSentAt(started int64) {
 	}
 }
 
-func (c *conversation) removePendingMessage(i *chatItem) {
+func (c *conversation) removeItem(i *chatItem) {
 	if index := slices.Index(c.items, i); index >= 0 {
 		c.items = slices.Delete(c.items, index, index+1)
 		delete(c.itemsByID, i.data.ID)
@@ -84,7 +84,7 @@ func (c *conversation) confirmMessage(item threadItem) {
 			c.cancelEdit()
 		}
 		if existing := byID[item.ID]; existing != nil && existing != i {
-			c.removePendingMessage(i)
+			c.removeItem(i)
 			i.pending = false
 			return
 		}
@@ -204,8 +204,7 @@ func (c *conversation) cancelEdit() {
 		return
 	}
 	if c.editReverted {
-		c.items = slices.DeleteFunc(c.items, func(i *chatItem) bool { return i == c.editing })
-		c.itemsByID = nil
+		c.removeItem(c.editing)
 	}
 	c.editing, c.editDraft, c.editInputs, c.editReverted = nil, "", nil, false
 	c.dirty = true
@@ -251,7 +250,7 @@ func (a *agent) editedInputs(c *conversation, turnID, itemID string) ([]input, e
 	}
 }
 
-func (a *agent) sendEditedMessage() error {
+func (a *agent) sendEditedMessage() (err error) {
 	c := a.selected
 	if c == nil || c.editing == nil {
 		return nil
@@ -268,6 +267,16 @@ func (a *agent) sendEditedMessage() error {
 	if strings.TrimSpace(c.editDraft) == "" && len(c.editing.images) == 0 {
 		return fmt.Errorf("消息不能为空")
 	}
+	message := newPendingMessage(c.editDraft, slices.Clone(c.editing.images))
+	c.editSending, c.dirty = message, true
+	a.flush()
+	defer func() {
+		c.editSending = nil
+		if err != nil {
+			c.dirty = true
+			a.flush()
+		}
+	}()
 	if err := a.connect(); err != nil {
 		return err
 	}
@@ -321,11 +330,17 @@ func (a *agent) sendEditedMessage() error {
 			}
 		}
 	}
-	c.editInputs[0].Text = c.editDraft
-	if err := a.startTurn(c, c.editInputs); err != nil {
+	original, draft, inputs := c.editing, c.editDraft, c.editInputs
+	inputs[0].Text = draft
+	c.cancelEdit()
+	c.editSending = nil
+	a.sending = message
+	if err := a.startTurn(c, inputs); err != nil && message.pending {
+		c.removeItem(message)
+		c.replaceItemTail(len(c.items), original)
+		c.editing, c.editDraft, c.editInputs, c.editReverted = original, draft, inputs, true
 		c.status = "记录已回退，发送失败；可在原位置重试或取消。"
 		return err
 	}
-	c.cancelEdit()
 	return nil
 }
