@@ -57,6 +57,7 @@
 .codex-composer .codex-completion-item:hover { background: var(--vscode-list-hoverBackground); }
 .codex-composer .codex-completion-item[aria-selected="true"] { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); }
 .codex-completion-icon { flex-shrink: 0; width: 14px; height: 14px; }
+.codex-completion-icon[data-pencode-file-icon] { flex: 0 0 16px; width: 16px; height: 16px; }
 .codex-completion-label { flex-shrink: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .codex-completion-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .codex-completion-item[aria-selected="true"] .codex-completion-detail { color: var(--vscode-list-activeSelectionForeground); }

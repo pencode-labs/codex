@@ -544,6 +544,8 @@ func (a *agent) handleCommand(cmd command) error {
 		} else if e.Event.Ref == "message-edit-text" && c.canUpdateEdit() {
 			c.editDraft = e.Event.Value
 		}
+	case "pathsearch":
+		a.applyPathSearch(e)
 	case "completion":
 		if e.Event.Ref == "prompt" {
 			return a.handleCompletion(e.Event)

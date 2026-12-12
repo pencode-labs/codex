@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"html"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/pencode-labs/pencode/peb"
@@ -17,6 +15,12 @@ import (
 
 func completionInput(value string, caret int) peb.EditorEvent {
 	return peb.EditorEvent{Kind: "input", Ref: "prompt", Value: value, Anchor: uint32(caret), Focus: uint32(caret)}
+}
+
+func pathResults(a *agent, query, paths string) peb.UIEvent {
+	return peb.UIEvent{ID: "composer", Context: a.context, Event: peb.EditorEvent{
+		Kind: "pathsearch", Ref: "completion-list", Value: query, Data: paths,
+	}}
 }
 
 func TestMarkdownReferenceEscapesLabelsAndPaths(t *testing.T) {
@@ -133,28 +137,26 @@ func TestSlashCompletionSkills(t *testing.T) {
 }
 
 func TestMentionCompletionInsertsLinkAtCaret(t *testing.T) {
-	root := t.TempDir()
-	for _, name := range []string{"src/中文 [notes].go", "other/中文.go", "node_modules/中文.js", ".git/中文"} {
-		path := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	a := &agent{context: peb.ActionContext{ProjectPath: root}}
+	a := &agent{context: peb.ActionContext{ProjectPath: t.TempDir()}}
 	value := "请检查 @src/中文，然后继续"
 	// Search in the middle of a Chinese message and preserve the suffix.
 	caret := utf8.RuneCountInString("请检查 @src/中文")
 	a.setDraft(value)
 	a.updateCompletion(completionInput(value, caret))
-	if a.completion.count != 1 || a.completion.items[0].path != "src/中文 [notes].go" || len(a.completion.files) != 4 {
-		t.Fatal("project filtering failed", a.completion)
+	if !hasElement(a.composerView().HTML, "div", "data-pencode-search-paths", "src/中文") {
+		t.Fatal("missing project search request")
+	}
+	a.applyPathSearch(pathResults(a, "src/", "src/old.go"))
+	if !a.completion.searching || a.completion.count != 0 {
+		t.Fatal("stale search replaced the current query")
+	}
+	result := pathResults(a, "src/中文", "src/中文 [notes].go")
+	if err := a.handleCommand(command{event: result}); err != nil {
+		t.Fatal(err)
 	}
 	view := a.composerView()
 	validateBindings(t, view)
-	if !strings.Contains(view.HTML, "中文 [notes].go") {
+	if !hasElement(view.HTML, "img", "data-pencode-file-icon", "src/中文 [notes].go") {
 		t.Fatal(view.HTML)
 	}
 	if err := a.handleCommand(command{event: peb.UIEvent{ID: "composer", Event: peb.EditorEvent{Kind: "click", Ref: "completion/0"}}}); err != nil {
@@ -169,28 +171,25 @@ func TestMentionCompletionInsertsLinkAtCaret(t *testing.T) {
 	if a.completion.caret != utf8.RuneCountInString(strings.TrimSuffix(a.draft(), "，然后继续")) {
 		t.Fatal("caret did not follow inserted mention", a.completion.caret)
 	}
-	// A new project must not reuse the previous project's file index.
+	// A previous project's asynchronous reply can arrive after switching.
 	if err := a.setContext(peb.ActionContext{ProjectPath: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
 	a.updateCompletion(completionInput("@", 1))
-	if a.completion.count != 0 || len(a.completion.files) != 0 {
+	result.Event.Value = ""
+	a.applyPathSearch(result)
+	if a.completion.count != 0 || !a.completion.searching || !hasElement(a.composerView().HTML, "div", "data-pencode-search-paths", "") {
 		t.Fatal("project switch retained file candidates")
 	}
 }
 
 func TestMentionCompletionIncludesEmptyDirectories(t *testing.T) {
-	root := t.TempDir()
-	for _, name := range []string{"src/空 [目录]", "node_modules/hidden", ".git/hidden"} {
-		if err := os.MkdirAll(filepath.Join(root, name), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	a := &agent{context: peb.ActionContext{ProjectPath: root}}
+	a := &agent{context: peb.ActionContext{ProjectPath: t.TempDir()}}
 	a.setDraft("查看 @目录 后续")
 	a.updateCompletion(completionInput(a.draft(), utf8.RuneCountInString("查看 @目录")))
-	if a.completion.count != 1 || a.completion.items[0].path != "src/空 [目录]/" || len(a.completion.files) != 2 {
-		t.Fatal("directory search included ignored paths or missed an empty directory", a.completion)
+	a.applyPathSearch(pathResults(a, "目录", "src/空 [目录]/\x00目录.go"))
+	if a.completion.count != 2 || a.completion.items[0].label != "空 [目录]" || !hasElement(a.composerView().HTML, "img", "data-pencode-file-icon", "src/空 [目录]/") {
+		t.Fatal("directory icon or search ordering lost", a.completion)
 	}
 	if err := a.handleCompletion(peb.EditorEvent{Kind: "click", Data: "accept"}); err != nil {
 		t.Fatal(err)
@@ -201,14 +200,52 @@ func TestMentionCompletionIncludesEmptyDirectories(t *testing.T) {
 	}
 }
 
+func TestMentionCompletionPendingSearch(t *testing.T) {
+	a := &agent{context: peb.ActionContext{ProjectPath: t.TempDir()}}
+	accept := func(value string) {
+		t.Helper()
+		a.setDraft(value)
+		e := completionInput(value, utf8.RuneCountInString(value))
+		a.updateCompletion(e)
+		e.Kind, e.Data = "completion", "accept"
+		if err := a.handleCompletion(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accept("@ma")
+	a.applyPathSearch(pathResults(a, "ma", "src/main.go"))
+	if a.draft() != "[main.go](src/main.go) " || a.completion.kind != 0 {
+		t.Fatal("early confirmation lost the result", a.draft())
+	}
+	accept("@a")
+	a.setDraft("@ab")
+	a.updateCompletion(completionInput("@ab", 3))
+	a.applyPathSearch(pathResults(a, "a", "a.go"))
+	a.applyPathSearch(pathResults(a, "ab", "ab.go"))
+	if a.draft() != "@ab" || a.completion.count != 1 {
+		t.Fatal("changing the query retained a pending confirmation")
+	}
+	accept("@missing")
+	a.applyPathSearch(pathResults(a, "missing", ""))
+	if a.draft() != "@missing" || !strings.Contains(a.composerView().HTML, "没有匹配的项目文件或文件夹") {
+		t.Fatal("empty results modified the draft or left search pending")
+	}
+	failure := pathResults(a, "missing", "")
+	failure.Reason = "索引不可用"
+	a.applyPathSearch(failure)
+	if !strings.Contains(a.composerView().HTML, failure.Reason) {
+		t.Fatal("search error was hidden")
+	}
+	accept("@src")
+	a.dismissCompletion()
+	a.applyPathSearch(pathResults(a, "src", "src/"))
+	if a.draft() != "@src" || a.completion.kind != 0 {
+		t.Fatal("dismissed search accepted a late result")
+	}
+}
+
 func TestCompletionLinksSendVerbatimAndRetry(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "目录"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "notes [a].md"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	c := &conversation{thread: thread{ID: "saved", Name: "task"}, context: peb.ActionContext{ProjectPath: root}, loaded: true}
 	a := &agent{context: c.context, selected: c}
 	skill := skillOption{Name: "review", Path: filepath.Join(root, "skill space", "SKILL.md")}
@@ -218,6 +255,12 @@ func TestCompletionLinksSendVerbatimAndRetry(t *testing.T) {
 		a.setDraft(a.draft() + token)
 		e := completionInput(a.draft(), utf8.RuneCountInString(a.draft()))
 		a.updateCompletion(e)
+		switch token {
+		case "@notes":
+			a.applyPathSearch(pathResults(a, "notes", "notes [a].md"))
+		case "@目录":
+			a.applyPathSearch(pathResults(a, "目录", "目录/"))
+		}
 		if a.completion.count != 1 {
 			t.Fatal("missing completion", token, a.completion)
 		}
@@ -313,14 +356,19 @@ func TestCompletionWarmInputDoesNotAllocate(t *testing.T) {
 	if n := testing.AllocsPerRun(100, func() { a.setDraft(plain.Value); a.updateCompletion(plain) }); n != 0 {
 		t.Fatalf("ordinary input allocated %g", n)
 	}
-	a.completion.root, a.completion.files, a.completion.indexed = "", []completionFile{{"src/main.go", "src/main.go"}}, time.Now()
+	a.context.ProjectPath = t.TempDir()
 	a.updateCompletion(completionInput("@", 1))
 	first, second := completionInput("@ma", 3), completionInput("@main", 5)
-	if n := testing.AllocsPerRun(100, func() { a.updateCompletion(first); a.updateCompletion(second) }); n != 0 {
-		t.Fatalf("cached file filtering allocated %g", n)
+	reply := pathResults(a, "main", "src/main.go")
+	if n := testing.AllocsPerRun(100, func() {
+		a.updateCompletion(first)
+		a.updateCompletion(second)
+		a.applyPathSearch(reply)
+	}); n != 0 {
+		t.Fatalf("file completion allocated %g", n)
 	}
 	if a.completion.count != 1 {
-		t.Fatal("allocation check did not filter cached files")
+		t.Fatal("allocation check did not apply search results")
 	}
 	skill := skillOption{Name: "code-review", Description: "审查代码", Path: filepath.Join(t.TempDir(), "SKILL.md")}
 	skill.prepare()

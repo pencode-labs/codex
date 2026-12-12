@@ -1,12 +1,11 @@
 package main
 
 import (
-	"io/fs"
 	"net/url"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -17,21 +16,17 @@ import (
 const maxCompletions = 8
 
 type composerCandidate struct {
-	skill               *skillOption
-	label, detail, path string
-	score               int
+	skill         *skillOption
+	label, detail string
 }
 
 type composerCompletion struct {
 	items                [maxCompletions]composerCandidate
-	indexed              time.Time
 	error                string
-	root                 string
 	query                string
 	skillError           string
 	dismissed            string
 	skills               []skillOption
-	files                []completionFile
 	count                int
 	revision             uint64
 	start, end, selected int // Byte offsets in the draft; events use rune offsets.
@@ -39,9 +34,9 @@ type composerCompletion struct {
 	dismissedCaret       uint32
 	kind                 byte
 	skillsLoaded         bool
+	searching            bool
+	acceptPending        bool
 }
-
-type completionFile struct{ path, folded string }
 
 func runeByteOffset(value string, offset uint32) int {
 	for index := range value {
@@ -100,6 +95,7 @@ func (a *agent) dismissCompletion() {
 	p := &a.completion
 	if p.kind != 0 {
 		p.kind, p.count, p.query = 0, 0, ""
+		p.searching, p.acceptPending = false, false
 		clear(p.items[:])
 		a.workspaceDirty = true
 	}
@@ -117,10 +113,15 @@ func (a *agent) updateCompletion(e peb.EditorEvent) {
 		return
 	}
 	query := e.Value[start+1 : end]
-	if p.kind == kind && p.start == start && p.end == end && p.query == query && (kind != '/' || p.skillsLoaded || p.skillError != "") {
+	if p.kind == kind && p.query == query && (kind != '/' || p.skillsLoaded || p.skillError != "") {
+		if p.start != start {
+			p.acceptPending = false
+		}
+		p.start, p.end = start, end
 		return
 	}
 	opening := p.kind != kind
+	p.searching, p.acceptPending = false, false
 	p.kind, p.start, p.end, p.query, p.selected, p.count = kind, start, end, query, 0, 0
 	clear(p.items[:])
 	if kind == '/' {
@@ -149,81 +150,40 @@ func (a *agent) updateCompletion(e peb.EditorEvent) {
 			}
 		}
 	} else {
-		if p.root != a.context.ProjectPath || opening && time.Since(p.indexed) > 30*time.Second {
-			p.indexFiles(a.context.ProjectPath)
-		}
-		folded := strings.ToLower(query)
-		for _, file := range p.files {
-			score := 0
-			switch {
-			case strings.HasPrefix(filepath.Base(file.folded), folded):
-				score = 3
-			case strings.Contains(filepath.Base(file.folded), folded):
-				score = 2
-			case strings.Contains(file.folded, folded):
-				score = 1
-			default:
-				continue
-			}
-			position := 0
-			for position < p.count && p.items[position].score >= score {
-				position++
-			}
-			if position == len(p.items) {
-				continue
-			}
-			p.count = min(p.count+1, len(p.items))
-			copy(p.items[position+1:p.count], p.items[position:p.count-1])
-			p.items[position] = composerCandidate{label: filepath.Base(file.path), detail: file.path, path: file.path, score: score}
+		p.searching, p.error = a.context.ProjectPath != "", ""
+		if !p.searching {
+			p.error = "请先打开项目目录"
 		}
 	}
 	a.workspaceDirty = true
 }
 
-// Bound both traversal and retained paths. Never follow symlinks or scan on
-// ordinary keystrokes; a project index is reused throughout a mention search.
-func (p *composerCompletion) indexFiles(root string) {
-	clear(p.files)
-	p.root, p.files, p.indexed, p.error = root, p.files[:0], time.Now(), ""
-	if !filepath.IsAbs(root) {
-		p.error = "请先打开项目目录"
+func (a *agent) applyPathSearch(e peb.UIEvent) {
+	p := &a.completion
+	if p.kind != '@' || e.Event.Ref != "completion-list" || e.Event.Value != p.query || e.Context.ProjectPath != a.context.ProjectPath {
 		return
 	}
-	visited := 0
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		visited++
-		if visited > 40000 || len(p.files) == 20000 {
-			return fs.SkipAll
-		}
-		if err != nil {
-			if path == root {
-				return err
+	p.searching, p.error, p.count = false, "", 0
+	if e.Reason != "" {
+		p.error = "无法搜索项目文件：" + e.Reason
+	} else {
+		for file := range strings.SplitSeq(e.Event.Data, "\x00") {
+			if file == "" {
+				continue
 			}
-			return nil
-		}
-		if path == root {
-			return nil
-		}
-		if entry.IsDir() {
-			switch entry.Name() {
-			case ".git", ".hg", ".svn", "node_modules", "vendor", "target", ".venv", "__pycache__":
-				return fs.SkipDir
+			p.items[p.count] = composerCandidate{label: path.Base(file), detail: file}
+			p.count++
+			if p.count == len(p.items) {
+				break
 			}
 		}
-		if entry.IsDir() || entry.Type().IsRegular() {
-			relative, err := filepath.Rel(root, path)
-			if err == nil {
-				relative = filepath.ToSlash(relative)
-				if entry.IsDir() {
-					relative += "/"
-				}
-				p.files = append(p.files, completionFile{relative, strings.ToLower(relative)})
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		p.error = "无法读取项目文件：" + err.Error()
+	}
+	clear(p.items[p.count:])
+	p.selected = min(p.selected, max(0, p.count-1))
+	a.workspaceDirty = true
+	if p.acceptPending {
+		p.acceptPending = false
+		a.acceptCompletion()
 	}
 }
 
@@ -253,6 +213,7 @@ func (a *agent) handleCompletion(e peb.EditorEvent) error {
 		kind, start, end := completionToken(e.Value, e.Anchor, e.Focus)
 		if kind != p.kind || start != p.start || end != p.end || e.Value[start+1:end] != p.query {
 			a.updateCompletion(e)
+			p.acceptPending = p.searching && e.Data == "accept"
 			return nil
 		}
 	}
@@ -267,27 +228,33 @@ func (a *agent) handleCompletion(e peb.EditorEvent) error {
 			a.workspaceDirty = true
 		}
 	case "accept":
-		if p.count == 0 {
-			return nil
-		}
-		item, kind := p.items[p.selected], p.kind
-		draft := a.draft()
-		if p.start < 0 || p.end > len(draft) || draft[p.start+1:p.end] != p.query {
-			a.dismissCompletion()
-			return nil
-		}
-		before, after := draft[:p.start], draft[p.end:]
-		a.dismissCompletion()
-		reference := ""
-		if kind == '@' {
-			reference = markdownFileReference(item.path)
-		} else {
-			reference = item.skill.reference
-		}
-		reference += " "
-		a.replaceDraft(before+reference+after, utf8.RuneCountInString(before)+utf8.RuneCountInString(reference))
+		a.acceptCompletion()
 	}
 	return nil
+}
+
+func (a *agent) acceptCompletion() {
+	p := &a.completion
+	if p.count == 0 {
+		p.acceptPending = p.searching
+		return
+	}
+	draft := a.draft()
+	if p.start < 0 || p.end > len(draft) || draft[p.start] != p.kind || draft[p.start+1:p.end] != p.query {
+		a.dismissCompletion()
+		return
+	}
+	before, after := draft[:p.start], draft[p.end:]
+	item := p.items[p.selected]
+	var reference string
+	if p.kind == '@' {
+		reference = markdownFileReference(item.detail)
+	} else {
+		reference = item.skill.reference
+	}
+	a.dismissCompletion()
+	reference += " "
+	a.replaceDraft(before+reference+after, utf8.RuneCountInString(before)+utf8.RuneCountInString(reference))
 }
 
 func markdownFileReference(path string) string {
@@ -322,12 +289,17 @@ func (a *agent) renderCompletion(b *markup.Builder, bindings []peb.EditorBinding
 	b.End()
 	b.TextElement("span", "↑↓ 选择 · Enter / Tab 确认 · Esc 关闭")
 	b.End()
-	b.Open("div", "id", "pencode-extension-codex-completion-list", "class", "codex-completion-list", "data-ref", "completion-list", "data-pencode-region", "", "role", "listbox", "aria-label", "输入建议")
+	list := b.Open("div", "id", "pencode-extension-codex-completion-list", "class", "codex-completion-list", "data-ref", "completion-list", "data-pencode-region", "", "role", "listbox", "aria-label", "输入建议")
+	if p.kind == '@' && a.context.ProjectPath != "" {
+		list.SetAttr("data-pencode-search-paths", p.query)
+	}
 	for index, item := range p.items[:p.count] {
 		ref := "completion/" + strconv.Itoa(index)
 		b.Open("button", "id", "pencode-extension-codex-completion-option-"+strconv.Itoa(index), "type", "button", "class", "codex-completion-item", "role", "option", "data-ref", ref, "aria-selected", strconv.FormatBool(index == p.selected))
 		if p.kind == '/' {
 			b.Element("img", "class", "codex-completion-icon", "src", "resources/icons/layers-2.svg", "alt", "", "aria-hidden", "true")
+		} else {
+			b.Element("img", "class", "codex-completion-icon", "data-ref", "completion-icon/"+strconv.Itoa(index), "data-pencode-file-icon", item.detail, "alt", "", "aria-hidden", "true")
 		}
 		b.TextElement("span", item.label, "class", "codex-completion-label")
 		b.TextElement("span", item.detail, "class", "codex-completion-detail")
@@ -341,7 +313,9 @@ func (a *agent) renderCompletion(b *markup.Builder, bindings []peb.EditorBinding
 		}
 		if p.kind == '@' {
 			message = "没有匹配的项目文件或文件夹"
-			if p.error != "" {
+			if p.searching {
+				message = "正在搜索项目文件和文件夹…"
+			} else if p.error != "" {
 				message = p.error
 			}
 		}
