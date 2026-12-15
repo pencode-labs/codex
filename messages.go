@@ -264,10 +264,11 @@ func (a *agent) sendEditedMessage() (err error) {
 	if c.busy {
 		return fmt.Errorf("当前会话正在工作，请等待完成或点击停止")
 	}
-	if strings.TrimSpace(c.editDraft) == "" && len(c.editing.images) == 0 {
+	task, persistent := persistentPrompt(c.editDraft)
+	if strings.TrimSpace(task) == "" && len(c.editing.images) == 0 {
 		return fmt.Errorf("消息不能为空")
 	}
-	message := newPendingMessage(c.editDraft, slices.Clone(c.editing.images))
+	message := newPendingMessage(task, slices.Clone(c.editing.images))
 	c.editSending, c.dirty = message, true
 	a.flush()
 	defer func() {
@@ -287,6 +288,11 @@ func (a *agent) sendEditedMessage() (err error) {
 		if !c.loaded {
 			return fmt.Errorf("%s", c.status)
 		}
+	}
+	// Resolve model support before reverting any history.
+	effort, err := a.resolveEffort(c, persistent)
+	if err != nil {
+		return err
 	}
 	if c.busy {
 		return fmt.Errorf("当前会话正在工作，请等待完成或点击停止")
@@ -331,11 +337,11 @@ func (a *agent) sendEditedMessage() (err error) {
 		}
 	}
 	original, draft, inputs := c.editing, c.editDraft, c.editInputs
-	inputs[0].Text = draft
+	inputs[0].Text = task
 	c.cancelEdit()
 	c.editSending = nil
 	a.sending = message
-	if err := a.startTurn(c, inputs); err != nil && message.pending {
+	if err := a.startTurnWithEffort(c, inputs, effort); err != nil && message.pending {
 		c.removeItem(message)
 		c.replaceItemTail(len(c.items), original)
 		c.editing, c.editDraft, c.editInputs, c.editReverted = original, draft, inputs, true

@@ -129,12 +129,24 @@ func (a *agent) updateCompletion(e peb.EditorEvent) {
 			p.skillError = ""
 			if err := a.loadSkills(); err != nil {
 				p.skillError = "无法加载技能：" + err.Error()
+			} else if p.kind == kind && !a.modelsLoaded {
+				// Skill suggestions remain available if model discovery fails.
+				_ = a.loadModels()
 			}
 			if p.kind != kind {
 				return
 			}
 		}
 		folded := strings.ToLower(query)
+		if (a.selected == nil || !a.selected.busy) && a.turnModel(a.selected).supports(persistentEffort) {
+			for _, command := range [...]string{"/persistent", "/goal"} {
+				if strings.HasPrefix(command[1:], folded) {
+					p.items[0] = composerCandidate{label: command, detail: "本轮使用持续模式，可能消耗更多额度"}
+					p.count = 1
+					break
+				}
+			}
+		}
 		skills := p.skills
 		if !p.skillsLoaded {
 			skills = nil
@@ -249,8 +261,10 @@ func (a *agent) acceptCompletion() {
 	var reference string
 	if p.kind == '@' {
 		reference = markdownFileReference(item.detail)
-	} else {
+	} else if item.skill != nil {
 		reference = item.skill.reference
+	} else {
+		reference = item.label
 	}
 	a.dismissCompletion()
 	reference += " "
@@ -282,7 +296,11 @@ func (a *agent) renderCompletion(b *markup.Builder, bindings []peb.EditorBinding
 	b.Open("div", "class", "codex-completion-heading")
 	b.Open("span")
 	if p.kind == '/' {
-		b.Text("技能")
+		if p.count > 0 && p.items[0].skill == nil {
+			b.Text("命令与技能")
+		} else {
+			b.Text("技能")
+		}
 	} else {
 		b.Text("项目文件和文件夹")
 	}
@@ -296,7 +314,9 @@ func (a *agent) renderCompletion(b *markup.Builder, bindings []peb.EditorBinding
 	for index, item := range p.items[:p.count] {
 		ref := "completion/" + strconv.Itoa(index)
 		b.Open("button", "id", "pencode-extension-codex-completion-option-"+strconv.Itoa(index), "type", "button", "class", "codex-completion-item", "role", "option", "data-ref", ref, "aria-selected", strconv.FormatBool(index == p.selected))
-		if p.kind == '/' {
+		if p.kind == '/' && item.skill == nil {
+			b.TextElement("span", "∞", "class", "codex-completion-icon", "aria-hidden", "true")
+		} else if p.kind == '/' {
 			b.Element("img", "class", "codex-completion-icon", "src", "resources/icons/layers-2.svg", "alt", "", "aria-hidden", "true")
 		} else {
 			b.Element("img", "class", "codex-completion-icon", "data-ref", "completion-icon/"+strconv.Itoa(index), "data-pencode-file-icon", item.detail, "alt", "", "aria-hidden", "true")

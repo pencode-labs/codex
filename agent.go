@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -61,6 +62,8 @@ type threadItem struct {
 	Content          []input         `json:"content"`
 	Questions        []asyncQuestion `json:"questions"`
 	StartedAtMs      int64           `json:"startedAtMs"`
+	CompletedAtMs    int64           `json:"completedAtMs"`
+	DurationMs       int64           `json:"durationMs"`
 }
 type turnError struct {
 	Message           string `json:"message"`
@@ -87,10 +90,12 @@ type turn struct {
 	CompletedAt int64        `json:"completedAt"`
 }
 type thread struct {
-	ID      string       `json:"id"`
-	Name    string       `json:"name"`
-	Preview string       `json:"preview"`
-	Status  threadStatus `json:"status"`
+	Model           string       `json:"model"`
+	ReasoningEffort string       `json:"reasoningEffort"`
+	ID              string       `json:"id"`
+	Name            string       `json:"name"`
+	Preview         string       `json:"preview"`
+	Status          threadStatus `json:"status"`
 }
 type threadStatus struct {
 	Type string `json:"type"`
@@ -379,6 +384,7 @@ func (a *agent) closeWorkspace() error {
 
 func (a *agent) closeClient() {
 	a.completion.skillsLoaded = false
+	a.models, a.modelsLoaded = nil, false
 	a.client.close()
 	a.client = nil
 	for _, c := range a.conversations {
@@ -432,7 +438,7 @@ func (a *agent) connect() error {
 	}
 	a.client = client
 	client.commands, client.dispatch = a.commands, a.handlePendingCommand
-	_, err = call[json.RawMessage](client, "initialize", map[string]any{"clientInfo": map[string]string{"name": "pencode_codex", "title": "Pencode Codex Agent", "version": "0.1.0"}})
+	_, err = call[json.RawMessage](client, "initialize", map[string]any{"capabilities": map[string]bool{"experimentalApi": true}, "clientInfo": map[string]string{"name": "pencode_codex", "title": "Pencode Codex Agent", "version": "0.1.0"}})
 	if err == nil {
 		err = client.notify("initialized", struct{}{})
 	}
@@ -777,7 +783,16 @@ func (a *agent) sendMessage(c *conversation, prompt string, files []string, imag
 	if c != nil && c.busy && c.observing {
 		return fmt.Errorf("任务正在其他客户端执行，请等待完成或在原客户端停止")
 	}
-	text := attachmentPrompt(prompt, files)
+	task, persistent := persistentPrompt(prompt)
+	if persistent {
+		if task == "" && len(files) == 0 && len(images) == 0 {
+			return fmt.Errorf("请在持续模式命令后输入任务")
+		}
+		if c != nil && c.busy {
+			return fmt.Errorf("当前任务已开始，请直接追加消息或在下一轮使用持续模式")
+		}
+	}
+	text := attachmentPrompt(task, files)
 	scope := a.attachmentScope()
 	var message *chatItem
 	if retry == nil {
@@ -876,7 +891,18 @@ func (a *agent) sendMessage(c *conversation, prompt string, files []string, imag
 		a.turnInputs = append(a.turnInputs, input{Type: "image", URL: image.url})
 	}
 	defer func() { clear(a.turnInputs); a.turnInputs = a.turnInputs[:0] }()
-	if err := a.sendTurn(c, a.turnInputs); err != nil {
+	if persistent {
+		effort, err := a.resolveEffort(c, true)
+		if err != nil {
+			return err
+		}
+		if c.busy {
+			return fmt.Errorf("当前任务已开始，请在下一轮使用持续模式")
+		}
+		if err = a.startTurnWithEffort(c, a.turnInputs, effort); err != nil {
+			return err
+		}
+	} else if err = a.sendTurn(c, a.turnInputs); err != nil {
 		return err
 	}
 	if c.Name == "" && c.titleJob == nil {
@@ -933,10 +959,18 @@ func (a *agent) sendTurn(c *conversation, inputs []input) error {
 }
 
 func (a *agent) startTurn(c *conversation, inputs []input) error {
+	effort, err := a.resolveEffort(c, false)
+	if err != nil {
+		return err
+	}
+	return a.startTurnWithEffort(c, inputs, effort)
+}
+
+func (a *agent) startTurnWithEffort(c *conversation, inputs []input, effort string) error {
 	// Show the stop action before waiting for turn/start to acknowledge the task.
 	a.setBusy(c, true)
 	previousProgress, previousFiles := c.progress, c.files
-	initialProgress := &turnProgress{started: time.Now()}
+	initialProgress := &turnProgress{started: time.Now(), persistent: effort == persistentEffort}
 	c.progress = initialProgress
 	c.files = newTurnFiles("", c.context.ProjectPath)
 	clientID := a.appendSending(c)
@@ -951,7 +985,7 @@ func (a *agent) startTurn(c *conversation, inputs []input) error {
 		Effort        string        `json:"effort,omitempty"`
 		Input         []input       `json:"input"`
 		SandboxPolicy sandboxPolicy `json:"sandboxPolicy"`
-	}{ThreadID: c.ID, ClientID: clientID, Input: inputs, Model: a.model, Effort: a.turnEffort(), SandboxPolicy: p.policy, approvalSettings: p.approvalSettings}
+	}{ThreadID: c.ID, ClientID: clientID, Input: inputs, Model: a.model, Effort: effort, SandboxPolicy: p.policy, approvalSettings: p.approvalSettings}
 	result, err := call[struct {
 		Turn turn `json:"turn"`
 	}](a.client, "turn/start", params)
@@ -971,6 +1005,7 @@ func (a *agent) startTurn(c *conversation, inputs []input) error {
 	if c.files != nil && c.files.id == "" {
 		c.files.id, c.files.ref = result.Turn.ID, "changes/"+result.Turn.ID
 	}
+	c.Model, c.ReasoningEffort = cmp.Or(a.model, c.Model), effort
 	// Completion of the previous turn can arrive while this start is pending.
 	// Only completion belonging to the returned turn may clear its busy state.
 	progress := c.turnProgress(result.Turn.ID)
@@ -1051,6 +1086,19 @@ func (a *agent) listHistory(cursor string) error {
 	return nil
 }
 
+type threadSnapshot struct {
+	InitialTurnsPage *turnPage `json:"initialTurnsPage"`
+	Thread           thread    `json:"thread"`
+}
+
+type turnPageOptions struct {
+	SortDirection string `json:"sortDirection"`
+	ItemsView     string `json:"itemsView"`
+	Limit         int    `json:"limit"`
+}
+
+var recentTurns = turnPageOptions{SortDirection: "desc", ItemsView: "full", Limit: 10}
+
 func (a *agent) resume(id string) error {
 	if a.selected != nil && a.selected.ID != id {
 		a.selectConversation(nil)
@@ -1081,15 +1129,16 @@ func (a *agent) resume(id string) error {
 		}()
 		p := a.permission()
 		revision := c.turnRevision
-		result, err := call[struct {
-			Thread thread `json:"thread"`
-		}](a.client, "thread/resume", struct {
+		// The resume snapshot includes live items (notably clock.sleep) that
+		// aren't in the stored history until the item completes.
+		result, err := call[threadSnapshot](a.client, "thread/resume", struct {
 			approvalSettings
-			ThreadID     string         `json:"threadId"`
-			Sandbox      string         `json:"sandbox"`
-			Config       questionConfig `json:"config"`
-			ExcludeTurns bool           `json:"excludeTurns"`
-		}{ThreadID: id, ExcludeTurns: true, Sandbox: p.sandbox, Config: questionConfig{RequestUserInput: true}, approvalSettings: p.approvalSettings})
+			ThreadID         string          `json:"threadId"`
+			Sandbox          string          `json:"sandbox"`
+			InitialTurnsPage turnPageOptions `json:"initialTurnsPage"`
+			Config           questionConfig  `json:"config"`
+			ExcludeTurns     bool            `json:"excludeTurns"`
+		}{ThreadID: id, InitialTurnsPage: recentTurns, ExcludeTurns: true, Sandbox: p.sandbox, Config: questionConfig{RequestUserInput: true}, approvalSettings: p.approvalSettings})
 		loaded := err == nil
 		if err != nil {
 			rpcErr, ok := err.(*rpcError)
@@ -1098,9 +1147,7 @@ func (a *agent) resume(id string) error {
 			}
 			// Another app-server owns this thread. History reads do not need
 			// its writer lock; retry acquiring it when the user sends again.
-			result, err = call[struct {
-				Thread thread `json:"thread"`
-			}](a.client, "thread/read", struct {
+			result, err = call[threadSnapshot](a.client, "thread/read", struct {
 				ThreadID string `json:"threadId"`
 			}{id})
 			if err != nil {
@@ -1120,7 +1167,9 @@ func (a *agent) resume(id string) error {
 		if !loaded {
 			c.status = externalSessionStatus
 		}
-		if err = a.readHistory(c); err != nil {
+		if result.InitialTurnsPage != nil {
+			a.applyHistory(c, *result.InitialTurnsPage, revision)
+		} else if err = a.readHistory(c); err != nil {
 			a.closeClient()
 			return err
 		}
@@ -1160,19 +1209,19 @@ func (a *agent) loadHistory(c *conversation) error {
 // Initial hydration must also work when resume has replayed live items.
 func (a *agent) readHistory(c *conversation) error {
 	revision := c.turnRevision
-	page, err := call[struct {
-		NextCursor string `json:"nextCursor"`
-		Data       []turn `json:"data"`
-	}](a.client, "thread/turns/list", struct {
-		ThreadID      string `json:"threadId"`
-		SortDirection string `json:"sortDirection"`
-		ItemsView     string `json:"itemsView"`
-		Cursor        string `json:"cursor,omitempty"`
-		Limit         int    `json:"limit"`
-	}{ThreadID: c.ID, Limit: 10, SortDirection: "desc", ItemsView: "full", Cursor: c.cursor})
+	page, err := call[turnPage](a.client, "thread/turns/list", struct {
+		ThreadID string `json:"threadId"`
+		Cursor   string `json:"cursor,omitempty"`
+		turnPageOptions
+	}{c.ID, c.cursor, recentTurns})
 	if err != nil {
 		return err
 	}
+	a.applyHistory(c, page, revision)
+	return nil
+}
+
+func (a *agent) applyHistory(c *conversation, page turnPage, revision uint64) {
 	var older []*chatItem
 	byID := c.itemIndex()
 	if c.cursor == "" && c.turnRevision == revision {
@@ -1239,7 +1288,6 @@ func (a *agent) readHistory(c *conversation) error {
 	}
 	c.cursor = page.NextCursor
 	c.dirty = true
-	return nil
 }
 
 func newChatItem(item threadItem, complete bool) *chatItem {
@@ -1413,8 +1461,8 @@ func (a *agent) onMessage(message envelope) {
 		Delta       string          `json:"delta"`
 		ThreadName  string          `json:"threadName"`
 		RequestID   json.RawMessage `json:"requestId"`
-		Item        threadItem      `json:"item"`
 		Turn        turn            `json:"turn"`
+		Item        threadItem      `json:"item"`
 		StartedAtMs int64           `json:"startedAtMs"`
 	}
 	if err := json.Unmarshal(message.Params, &event); err != nil {

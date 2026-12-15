@@ -57,8 +57,8 @@ func requestTitle(ctx context.Context, root, path, serverURL, prompt string) (st
 			return
 		}
 		var event struct {
-			Item threadItem `json:"item"`
 			Turn turn       `json:"turn"`
+			Item threadItem `json:"item"`
 		}
 		if json.Unmarshal(message.Params, &event) != nil {
 			return

@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/onix-engine/onix/html/markup"
 	"github.com/pencode-labs/pencode/peb"
@@ -20,6 +22,26 @@ type modelOption struct {
 
 type reasoningEffortOption struct {
 	ReasoningEffort string `json:"reasoningEffort"`
+}
+
+const persistentEffort = "persistent"
+
+func persistentPrompt(prompt string) (string, bool) {
+	text := strings.TrimLeftFunc(prompt, unicode.IsSpace)
+	if strings.HasPrefix(text, "/") {
+		command, rest := text, ""
+		if end := strings.IndexFunc(text, unicode.IsSpace); end >= 0 {
+			command, rest = text[:end], text[end:]
+		}
+		if command == "/persistent" || command == "/goal" {
+			return strings.TrimLeftFunc(rest, unicode.IsSpace), true
+		}
+	}
+	return prompt, false
+}
+
+func (m *modelOption) supports(effort string) bool {
+	return m != nil && effort != "" && slices.Contains(m.SupportedReasoningEfforts, reasoningEffortOption{effort})
 }
 
 func effortLabel(effort string) string {
@@ -40,6 +62,8 @@ func effortLabel(effort string) string {
 		return "最高"
 	case "ultra":
 		return "极高"
+	case persistentEffort:
+		return "∞ 持续模式"
 	}
 	return effort
 }
@@ -52,8 +76,26 @@ func (m *modelOption) label() string {
 }
 
 func (a *agent) findModel(id string) *modelOption {
+	if id == "" {
+		return nil
+	}
 	for i := range a.models {
 		if a.models[i].Model == id {
+			return &a.models[i]
+		}
+	}
+	return nil
+}
+
+func (a *agent) turnModel(c *conversation) *modelOption {
+	if a.model != "" {
+		return a.findModel(a.model)
+	}
+	if c != nil && c.Model != "" {
+		return a.findModel(c.Model)
+	}
+	for i := range a.models {
+		if a.models[i].IsDefault {
 			return &a.models[i]
 		}
 	}
@@ -64,13 +106,34 @@ func (a *agent) turnEffort() string {
 	if a.effort != "" {
 		return a.effort
 	}
-	for i := range a.models {
-		m := &a.models[i]
-		if m.Model == a.model || a.model == "" && m.IsDefault {
-			return m.DefaultReasoningEffort
-		}
+	if m := a.turnModel(a.selected); m != nil {
+		return m.DefaultReasoningEffort
 	}
 	return ""
+}
+
+// App-server inherits omitted settings, including after a reconnect. Explicitly
+// restore the model default when leaving a one-off persistent turn.
+func (a *agent) resolveEffort(c *conversation, once bool) (string, error) {
+	persistent := once || a.effort == persistentEffort
+	restore := a.effort == "" && c.ReasoningEffort == persistentEffort
+	if !persistent && !restore {
+		return a.turnEffort(), nil
+	}
+	if err := a.loadModels(); err != nil {
+		return "", err
+	}
+	m := a.turnModel(c)
+	if persistent {
+		if !m.supports(persistentEffort) {
+			return "", fmt.Errorf("当前模型不支持持续模式，请检查模型选择和 Codex 服务版本")
+		}
+		return persistentEffort, nil
+	}
+	if m == nil || m.DefaultReasoningEffort == "" {
+		return "", fmt.Errorf("无法恢复默认推理强度，请在模型菜单中选择推理强度")
+	}
+	return m.DefaultReasoningEffort, nil
 }
 
 func (a *agent) modelLabel() string {
@@ -167,15 +230,11 @@ func (a *agent) handleModelEvent(e peb.EditorEvent) error {
 			return a.showModels()
 		}
 		if effort, ok := strings.CutPrefix(e.Ref, "effort/"); ok {
-			if m := a.findModel(a.pendingModel); m != nil {
-				for _, option := range m.SupportedReasoningEfforts {
-					if effort != "" && option.ReasoningEffort == effort {
-						if err := a.saveProjectSettings(m.Model, effort, a.permissionIndex); err != nil {
-							return err
-						}
-						return a.closeModels()
-					}
+			if m := a.findModel(a.pendingModel); m.supports(effort) {
+				if err := a.saveProjectSettings(m.Model, effort, a.permissionIndex); err != nil {
+					return err
 				}
+				return a.closeModels()
 			}
 		}
 		return nil
@@ -218,7 +277,12 @@ func (a *agent) modelsView() *peb.EditorView {
 	b := markup.Acquire()
 	defer b.Release()
 	b.Open("section", "class", "codex-model-menu", "role", "menu", "aria-label", "模型与推理强度")
-	bindings := make([]peb.EditorBinding, 0, len(a.models)+2)
+	m := a.findModel(a.pendingModel)
+	capacity := len(a.models) + 2
+	if m != nil {
+		capacity = len(m.SupportedReasoningEfforts) + 1
+	}
+	bindings := make([]peb.EditorBinding, 0, capacity)
 	row := func(ref, label string, selected bool) {
 		b.Open("button", "type", "button", "role", "menuitemradio", "data-ref", ref, "aria-checked", strconv.FormatBool(selected))
 		b.TextElement("span", label)
@@ -228,7 +292,7 @@ func (a *agent) modelsView() *peb.EditorView {
 		b.End()
 		bindings = append(bindings, peb.EditorBinding{Ref: ref, Kind: "click"})
 	}
-	if m := a.findModel(a.pendingModel); a.pendingModel != "" && m != nil {
+	if m != nil {
 		b.TextElement("button", "返回模型列表", "type", "button", "role", "menuitem", "data-ref", "models-back")
 		b.TextElement("h3", "选择推理强度")
 		b.TextElement("p", m.label(), "class", "codex-model-group")
@@ -238,8 +302,13 @@ func (a *agent) modelsView() *peb.EditorView {
 			selected = a.effort
 		}
 		for _, option := range m.SupportedReasoningEfforts {
-			if option.ReasoningEffort != "" {
-				row("effort/"+option.ReasoningEffort, effortLabel(option.ReasoningEffort), selected == option.ReasoningEffort)
+			effort := option.ReasoningEffort
+			if effort == "" {
+				continue
+			}
+			row("effort/"+effort, effortLabel(effort), selected == effort)
+			if effort == persistentEffort {
+				b.TextElement("p", "持续推进任务，可能消耗更多额度。", "class", "codex-model-message")
 			}
 		}
 		b.End()

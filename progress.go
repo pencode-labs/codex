@@ -16,7 +16,7 @@ type turnProgress struct {
 	// Live item positions stay stable when older history is prepended.
 	liveItems, lastOutput, followupFrom int
 	received, complete                  bool
-	expanded                            bool
+	expanded, persistent                bool
 }
 
 func (c *conversation) turnProgress(id string) *turnProgress {
@@ -53,7 +53,7 @@ func (p *turnProgress) update(t turn, now time.Time) {
 
 func (c *conversation) startProgress(t turn, now time.Time) {
 	if c.progress == nil || c.progress.complete || c.progress.id != "" && c.progress.id != t.ID {
-		c.progress = &turnProgress{}
+		c.progress = &turnProgress{persistent: c.ReasoningEffort == persistentEffort}
 	}
 	c.progress.update(t, now)
 }
@@ -80,9 +80,21 @@ func (p *turnProgress) hasReply() bool {
 	return p.received && p.lastOutput >= p.followupFrom
 }
 
+// A new input wakes clock.sleep before its completion event can arrive.
+func (c *conversation) activeSleep() *threadItem {
+	if !c.busy || len(c.items) == 0 {
+		return nil
+	}
+	last := c.items[len(c.items)-1]
+	if last.data.Type == "sleep" && last.progress == c.progress && !last.complete && last.data.CompletedAtMs == 0 {
+		return &last.data
+	}
+	return nil
+}
+
 func (a *agent) progressVisible() bool {
 	c := a.selected
-	return a.workspaceOpen && c != nil && c.busy && c.progress != nil && !c.progress.complete && c.progress.hasReply()
+	return a.workspaceOpen && c != nil && c.busy && c.progress != nil && !c.progress.complete && c.progress.hasReply() && c.activeSleep() == nil
 }
 
 func (a *agent) updateProgress(now time.Time) {
@@ -116,6 +128,9 @@ func (p *turnProgress) render(b *markup.Builder, collapsible bool) {
 			label = "收起历史消息"
 		}
 		b.Open("button", "class", "codex-turn-toggle", "type", "button", "data-ref", p.toggleRef, "aria-expanded", strconv.FormatBool(p.expanded), "title", label, "aria-label", label)
+	}
+	if p.persistent && !p.complete {
+		b.Text("∞ 持续模式 · ")
 	}
 	if thinking {
 		renderSweepText(b, "正在思考")

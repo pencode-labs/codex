@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/onix-engine/onix/html/markup"
 	"github.com/pencode-labs/pencode/peb"
@@ -361,7 +362,7 @@ func (c *conversation) render(b *markup.Builder, bindings []peb.EditorBinding, s
 		b.End()
 	}
 	latestActivity := -1
-	if c.busy && len(c.requests) == 0 {
+	if c.busy && len(c.requests) == 0 && c.activeSleep() == nil {
 		for index := len(c.items) - 1; index >= 0; index-- {
 			if c.items[index].data.Type == "userMessage" {
 				break
@@ -389,7 +390,7 @@ func (c *conversation) render(b *markup.Builder, bindings []peb.EditorBinding, s
 				size += len(files.html)
 			}
 		}
-		if i.html == "" && i.data.Type != "imageView" {
+		if i.html == "" && i.data.Type != "imageView" && i.data.Type != "sleep" {
 			fragment := markup.Acquire()
 			i.render(fragment, c.context.ProjectPath, fmt.Sprintf("%p", i))
 			i.html = fragment.String()
@@ -463,6 +464,20 @@ func (c *conversation) renderTurn(b *markup.Builder, bindings []peb.EditorBindin
 	}
 	bindings = c.renderItems(b, bindings, items[:start], latestActivity)
 	if !p.complete {
+		if sleep := c.activeSleep(); sleep != nil && p == c.progress {
+			bindings = c.renderItems(b, bindings, items[start:], latestActivity-start)
+			b.Open("div", "class", "codex-turn-progress", "role", "status")
+			b.Text("休息中，")
+			if sleep.StartedAtMs > 0 && sleep.DurationMs > 0 {
+				b.Text("预计 ")
+				b.Text(time.UnixMilli(sleep.StartedAtMs + sleep.DurationMs).Format(time.TimeOnly))
+				b.Text(" ")
+			}
+			b.Text("自动继续")
+			b.End()
+			renderChatStatus(b, status)
+			return bindings
+		}
 		bindings = c.renderProgress(b, bindings, p, status, false)
 		return c.renderItems(b, bindings, items[start:], latestActivity-start)
 	}
