@@ -1,7 +1,7 @@
 .codex-workspace { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; color: var(--vscode-editor-foreground); }
 .codex-chat-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
 .codex-transcript { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
-.codex-transcript, .codex-completion-list, .codex-history-list, .codex-activity-list, .codex-changes-list, .codex-chat pre, .codex-composer textarea { scrollbar-width: thin; scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
+.codex-transcript, .codex-completion-list, .codex-history-list, .codex-activity-list, .codex-changes-list, .codex-chat pre, .codex-flowchart, .codex-composer textarea { scrollbar-width: thin; scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
 .codex-sidebar { box-sizing: border-box; display: flex; flex-direction: column; flex: 0 0 auto; width: 25%; min-width: 224px; max-width: 310px; min-height: 0; margin: 12px; padding: 12px; overflow: hidden; border: 1px solid var(--vscode-editorGroup-border); border-radius: 14px; background: var(--vscode-sideBar-background); }
 .codex-chat-pane > .codex-composer { flex: 0 0 auto; padding-top: 12px; padding-bottom: 16px; }
 .codex-chat, .codex-composer { box-sizing: border-box; width: 100%; max-width: 860px; margin: 0 auto; padding-left: 40px; padding-right: 40px; color: var(--vscode-editor-foreground); font-size: 13px; line-height: 1.6; }
@@ -225,11 +225,20 @@
 .codex-chat pre { overflow: auto; white-space: pre-wrap; padding: 12px; font-size: 12px; }
 .codex-chat code { display: inline-block; box-sizing: border-box; max-width: calc(100% - 8px); margin: 0 4px; padding: 1px 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; }
 .codex-chat pre code { display: inline; max-width: none; margin: 0; padding: 0; border-radius: 0; background: transparent; }
-.codex-code-block { min-width: 0; margin: 12px 0; padding: 12px 16px 12px 20px; overflow: hidden; border: 1px solid var(--vscode-editorWidget-border); border-radius: 18px; background: color-mix(in srgb, var(--vscode-editor-foreground) 8%, var(--vscode-editor-background)); }
+.codex-code-block, .codex-sequence-message { background: color-mix(in srgb, var(--vscode-editor-foreground) 8%, var(--vscode-editor-background)); }
+.codex-code-block { min-width: 0; margin: 12px 0; padding: 12px 16px 12px 20px; overflow: hidden; border: 1px solid var(--vscode-editorWidget-border); border-radius: 18px; }
 .codex-code-header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--vscode-editor-foreground); font-size: 13px; line-height: 1.4; }
 .codex-code-header > img { flex-shrink: 0; width: 16px; height: 16px; }
 .codex-code-header > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .codex-code-header button[aria-pressed="true"] { background: var(--vscode-toolbar-hoverBackground); }
+.codex-flowchart { overflow: auto; }
+.codex-flowchart-canvas { position: relative; margin: 0 auto; font-size: 14px; line-height: 1; color: color-mix(in srgb, var(--vscode-textLink-foreground) 65%, var(--vscode-editor-foreground)); }
+.codex-flowchart-canvas img { display: block; max-width: none; }
+.codex-flowchart-node { position: absolute; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--vscode-textLink-foreground) 24%, var(--vscode-editor-background)); border-radius: 16px; background: color-mix(in srgb, var(--vscode-button-background) 22%, var(--vscode-editor-background)); }
+.codex-flowchart-label { position: absolute; transform: translateX(-50%); white-space: pre; font-weight: 600; }
+.codex-sequence-message { padding: 0 2px; color: var(--vscode-editor-foreground); font-weight: 400; }
+.codex-flowchart-group { transform: none; }
+.codex-flowchart-edge { transform: translate(-50%, -50%); padding: 2px 5px; border: 1px solid var(--vscode-textLink-foreground); border-radius: 16px; background: var(--vscode-editor-background); font-weight: 400; }
 /* Measure code separately and allow 1px for fractional line-height rounding. */
 .codex-chat .codex-code-block pre { display: flex; box-sizing: border-box; max-height: 480px; margin: 0; padding: 0 0 1px; border-radius: 0; background: transparent; font-family: monospace; font-size: 13px; line-height: 1.55; white-space: pre; overflow-wrap: normal; }
 .codex-chat .codex-code-block pre.codex-code-wrapped { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
@@ -21,25 +22,32 @@ func chatCodeBlockDecorator(next markdownhtml.NodeRenderer) markdownhtml.NodeRen
 		}
 		if entering {
 			state := ctx.Get(chatMarkdownContext).(*chatMarkdownState)
-			language, _ := block.Language(source)
-			state.writeCodeBlock(w.(io.StringWriter), language, block.Value.Str(source))
+			state.writeCodeBlock(w.(io.StringWriter), source, block)
 		}
 		return ast.WalkContinue, nil
 	})
 }
 
-func (s *chatMarkdownState) writeCodeBlock(w io.StringWriter, language, code string) {
+func (s *chatMarkdownState) writeCodeBlock(w io.StringWriter, source []byte, block *ast.CodeBlock) {
 	id := s.scope + "/" + strconv.Itoa(s.codeIndex)
 	s.codeIndex++
-	wrapRef := "wrap-code/" + id
-	wrapped := s.wrapped[wrapRef]
-	s.bindings = append(s.bindings, peb.EditorBinding{Ref: wrapRef, Kind: "click"})
-	b := markup.Acquire()
-	defer b.Release()
+	language, _ := block.Language(source)
+	code := block.Value.Str(source)
+	var diagram string
+	if strings.EqualFold(language, "mermaid") {
+		// Goldmark also ends an open fence at EOF. Wait for the closing
+		// fence so a streaming reply never lays out a partial graph.
+		lines := block.Value.Segments()
+		if len(lines) > 0 && lines[len(lines)-1].Stop < len(source) {
+			diagram = s.flowchart(code)
+		}
+	}
 
 	label := language
 	var lexer chroma.Lexer
-	if language == "" {
+	if diagram != "" {
+		label = "Mermaid"
+	} else if language == "" {
 		label = "代码"
 	} else if lexer = lexers.Get(language); lexer != nil {
 		label = lexer.Config().Name
@@ -47,17 +55,36 @@ func (s *chatMarkdownState) writeCodeBlock(w io.StringWriter, language, code str
 			label, lexer = "纯文本", nil
 		}
 	}
+	b := markup.Acquire()
+	defer b.Release()
 	b.Open("div", "class", "codex-code-block")
 	b.Open("div", "class", "codex-code-header")
 	b.Element("img", "alt", "", "data-pencode-icon", "code", "data-ref", "code-icon/"+id)
 	b.TextElement("span", label)
-	b.Open("button", "type", "button", "class", "codex-icon-button", "data-ref", wrapRef, "title", "自动换行", "aria-label", "自动换行", "aria-pressed", strconv.FormatBool(wrapped))
-	b.Element("img", "src", "resources/icons/wrap-text.svg", "alt", "")
-	b.End()
+	wrapped := false
+	if diagram == "" {
+		wrapRef := "wrap-code/" + id
+		wrapped = s.item != nil && s.item.wrappedCode[wrapRef]
+		s.bindings = append(s.bindings, peb.EditorBinding{Ref: wrapRef, Kind: "click"})
+		b.Open("button", "type", "button", "class", "codex-icon-button", "data-ref", wrapRef, "title", "自动换行", "aria-label", "自动换行", "aria-pressed", strconv.FormatBool(wrapped))
+		b.Element("img", "src", "resources/icons/wrap-text.svg", "alt", "")
+		b.End()
+	}
 	b.Open("button", "type", "button", "class", "codex-icon-button", "data-ref", "copy-code/"+id, "title", "复制代码", "aria-label", "复制代码", "data-pencode-copy", code)
 	b.Element("img", "alt", "", "data-pencode-icon", "copy", "data-ref", "copy-code-icon/"+id)
 	b.End()
 	b.End()
+	if diagram != "" {
+		b.Embed(diagram)
+	} else {
+		writeCode(b, lexer, code, wrapped)
+	}
+	b.End()
+	b.Text("\n")
+	w.WriteString(b.String())
+}
+
+func writeCode(b *markup.Builder, lexer chroma.Lexer, code string, wrapped bool) {
 	pre := b.Open("pre")
 	if wrapped {
 		pre.SetAttr("class", "codex-code-wrapped")
@@ -70,9 +97,6 @@ func (s *chatMarkdownState) writeCodeBlock(w io.StringWriter, language, code str
 	}
 	b.End()
 	b.End()
-	b.End()
-	b.Text("\n")
-	w.WriteString(b.String())
 }
 
 func highlightCode(lexer chroma.Lexer, code string) (fragment string) {

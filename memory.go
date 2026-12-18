@@ -66,7 +66,7 @@ func (c *conversation) releasePaintBefore(end int) {
 		visible = c.items[end].files
 	}
 	for _, item := range c.items[:end] {
-		item.html, item.linkBindings = "", nil
+		item.html, item.linkBindings, item.flowcharts = "", nil, nil
 		if files := item.files; files != nil && files != visible {
 			files.html, files.liveHTML = "", ""
 			files.bindings = nil

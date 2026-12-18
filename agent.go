@@ -102,6 +102,7 @@ type threadStatus struct {
 }
 type chatItem struct {
 	wrappedCode   map[string]bool
+	flowcharts    map[string]string
 	sentAt        time.Time
 	progress      *turnProgress
 	files         *turnFiles

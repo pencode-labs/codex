@@ -636,8 +636,11 @@ func (i *chatItem) render(b *markup.Builder, root, scope string) {
 		source := i.text.String()
 		markdown := i.data.Type == "userMessage" || i.data.Type == "agentMessage" || i.data.Type == "plan"
 		if markdown && (i.complete || strings.Contains(source, "```") || strings.Contains(source, "~~~")) {
-			state := chatMarkdownState{root: root, scope: scope, wrapped: i.wrappedCode, bindings: i.linkBindings}
+			state := chatMarkdownState{root: root, scope: scope, item: i, bindings: i.linkBindings}
 			i.linkBindings = renderMarkdown(b, source, state)
+			if i.complete {
+				i.flowcharts = nil
+			}
 		} else {
 			b.TextElement("div", i.text.String(), "class", "codex-text", "data-pencode-preserve-whitespace", "")
 		}
@@ -676,10 +679,11 @@ func pre(b *markup.Builder, text string) {
 var chatMarkdownContext = renderer.NewContextKey()
 
 type chatMarkdownState struct {
-	wrapped              map[string]bool
+	item                 *chatItem
 	root, scope          string
 	bindings             []peb.EditorBinding
 	linkIndex, codeIndex int
+	flowchartBytes       int
 }
 
 func renderMarkdown(b *markup.Builder, source string, state chatMarkdownState) []peb.EditorBinding {
