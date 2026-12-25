@@ -250,14 +250,12 @@
 .codex-code-block .tok-number { color: var(--vscode-syntax-number); }
 .codex-code-block .tok-comment { color: var(--vscode-syntax-comment); }
 .codex-code-block .tok-operator { color: var(--vscode-syntax-operator); }
-.codex-chat table { width: 100%; table-layout: fixed; border-spacing: 0; font-size: 13px; line-height: 1.7; }
+.codex-chat table { width: 100%; border-spacing: 0; font-size: 13px; line-height: 1.7; }
 .codex-chat th, .codex-chat td { padding: 8px 16px 8px 0; text-align: left; vertical-align: top; }
 .codex-chat th:last-child, .codex-chat td:last-child { padding-right: 0; }
 .codex-chat th { padding-bottom: 4px; border-bottom: 1px solid var(--vscode-editorGroup-border); font-weight: 600; }
-/* Keep up to two leading labels compact and leave the final two columns flexible. */
-.codex-chat th:nth-child(-n+2):nth-last-child(n+3) { box-sizing: border-box; width: 17.5%; }
 .codex-chat tr + tr td { border-top: 1px solid color-mix(in srgb, var(--vscode-editorGroup-border) 35%, transparent); }
-.codex-chat table code { border-radius: 5px; background: color-mix(in srgb, var(--vscode-editor-foreground) 12%, transparent); font-size: 12px; line-height: 1.2; }
+.codex-chat table code { border-radius: 5px; background: color-mix(in srgb, var(--vscode-editor-foreground) 12%, transparent); font-size: 12px; line-height: 1.2; white-space: normal; word-break: break-all; }
 .codex-chat table a.codex-link { margin: 0; word-break: break-all; }
 .codex-chat a { color: var(--vscode-textLink-foreground); }
 .codex-chat a.codex-link, .codex-directory button.codex-link { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; color: var(--vscode-textLink-foreground); background: transparent; font-family: inherit; font-size: inherit; line-height: inherit; text-align: left; cursor: pointer; text-decoration: none; overflow-wrap: anywhere; }
