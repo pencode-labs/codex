@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: onix-engine/onix
-          ref: ${{ vars.ONIX_REF || '0c4ff39447aabc45d00f95d8759918a114095fb8' }}
+          ref: ${{ vars.ONIX_REF || '696b63c6e84c699b74693f834563ca202f63435c' }}
           path: onix
           persist-credentials: false
       - uses: actions/setup-go@v5
