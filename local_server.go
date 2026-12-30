@@ -59,14 +59,14 @@ func startLocalServer(ctx context.Context, root, path, endpoint string) (string,
 	if err := startCodexCommand(cmd); err != nil {
 		return "", fmt.Errorf("启动 Codex 共享服务（%s app-server --listen %s）：%w", path, endpoint, err)
 	}
-	codexLog.Printf("直接启动共享 app-server: pid=%d endpoint=%q", cmd.Process.Pid, endpoint)
+	codexLog.Printf("[INFO] 直接启动共享 app-server: pid=%d endpoint=%q", cmd.Process.Pid, endpoint)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		if resolved, err := connect(); err == nil {
-			codexLog.Printf("共享 app-server 已就绪: socket=%q", resolved)
+			codexLog.Printf("[INFO] 共享 app-server 已就绪: socket=%q", resolved)
 			return resolved, nil
 		}
 		select {

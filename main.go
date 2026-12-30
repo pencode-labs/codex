@@ -22,7 +22,7 @@ type command struct {
 
 func main() {
 	if err := serveAgent(os.Stdin, os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		codexLog.Print("[ERROR] ", err)
 		os.Exit(1)
 	}
 }

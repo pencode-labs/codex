@@ -61,15 +61,15 @@ func startClient(parent context.Context, root, path, serverURL string, handle fu
 	}
 	ctx, cancel := context.WithCancel(parent)
 	c := &rpcClient{ctx: ctx, cancel: cancel, messages: make(chan envelope, 128), done: make(chan struct{}), ready: make(chan struct{}), handle: handle}
-	codexLog.Printf("连接 %p: cwd=%q endpoint=%q source=%s", c, root, logEndpoint(serverURL), source)
+	codexLog.Printf("[INFO] 连接 %p: cwd=%q endpoint=%q source=%s", c, root, logEndpoint(serverURL), source)
 	go func() {
 		defer close(c.done)
 		defer close(c.messages)
 		defer func() {
 			if ctx.Err() != nil {
-				codexLog.Printf("连接 %p 已关闭: %v", c, ctx.Err())
+				codexLog.Printf("[DEBUG] 连接 %p 已关闭: %v", c, ctx.Err())
 			} else {
-				codexLog.Printf("连接 %p 失败或断开: %v", c, c.err)
+				codexLog.Printf("[ERROR] 连接 %p 失败或断开: %v", c, c.err)
 			}
 		}()
 		conn, err := connectServer(ctx, root, path, serverURL)
@@ -81,7 +81,7 @@ func startClient(parent context.Context, root, path, serverURL string, handle fu
 		defer conn.CloseNow()
 		conn.SetReadLimit(8 << 20)
 		c.writer = json.NewEncoder(socketWriter{ctx, conn})
-		codexLog.Printf("连接 %p WebSocket 已就绪", c)
+		codexLog.Printf("[INFO] 连接 %p WebSocket 已就绪", c)
 		close(c.ready)
 		for {
 			kind, data, err := conn.Read(ctx)
@@ -137,7 +137,7 @@ func (p *proxyConn) Close() error {
 		_ = p.input.Close()
 		_ = p.output.Close()
 		err := p.cmd.Wait()
-		codexLog.Printf("proxy 已回收: pid=%d result=%v", p.cmd.Process.Pid, err)
+		codexLog.Printf("[DEBUG] proxy 已回收: pid=%d result=%v", p.cmd.Process.Pid, err)
 	})
 	return nil
 }
@@ -164,7 +164,7 @@ func connectServer(ctx context.Context, root, path, endpoint string) (*websocket
 	if err != nil {
 		return nil, err
 	}
-	codexLog.Printf("Codex 可执行文件: %q", path)
+	codexLog.Printf("[DEBUG] Codex 可执行文件: %q", path)
 	socket, err := proxySocket(ctx, root, path, endpoint)
 	if err != nil {
 		return nil, err
@@ -194,7 +194,7 @@ func connectServer(ctx context.Context, root, path, endpoint string) (*websocket
 		_ = p.output.Close()
 		return nil, fmt.Errorf("启动 Codex proxy（%s）：%w", path, err)
 	}
-	codexLog.Printf("proxy 已启动: pid=%d socket=%q", p.cmd.Process.Pid, socket)
+	codexLog.Printf("[INFO] proxy 已启动: pid=%d socket=%q", p.cmd.Process.Pid, socket)
 	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return p, nil }}
 	defer transport.CloseIdleConnections()
 	conn, err := dialServer(ctx, "ws://localhost/", transport)
@@ -243,7 +243,7 @@ func proxySocket(ctx context.Context, root, path, endpoint string) (string, erro
 		if err != nil {
 			return "", err
 		}
-		codexLog.Printf("探测默认 app-server: %s", endpoint)
+		codexLog.Printf("[DEBUG] 探测默认 app-server: %s", endpoint)
 		socket, err := filepath.EvalSymlinks(strings.TrimPrefix(endpoint, "unix://"))
 		probe, cancel := context.WithTimeout(ctx, time.Second)
 		if err == nil {
@@ -255,7 +255,7 @@ func proxySocket(ctx context.Context, root, path, endpoint string) (string, erro
 		}
 		cancel()
 		if err == nil {
-			codexLog.Printf("复用已有 app-server: socket=%q", socket)
+			codexLog.Printf("[INFO] 复用已有 app-server: socket=%q", socket)
 			return socket, nil
 		}
 		// Only an absent listener permits startup. The proxy reports handshake
@@ -263,7 +263,7 @@ func proxySocket(ctx context.Context, root, path, endpoint string) (string, erro
 		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, connectionRefused) {
 			return "", err
 		}
-		codexLog.Printf("默认 app-server 不可用，启动共享 daemon: %v", err)
+		codexLog.Printf("[WARN] 默认 app-server 不可用，启动共享 daemon: %v", err)
 		cmd := codexCommand(ctx, root, path, "app-server", "daemon", "start")
 		var diagnostic proxyStderr
 		cmd.Stderr = io.MultiWriter(stderrWriter, &diagnostic)
@@ -290,7 +290,7 @@ func proxySocket(ctx context.Context, root, path, endpoint string) (string, erro
 		if !filepath.IsAbs(daemon.SocketPath) {
 			return "", fmt.Errorf("Codex daemon 未返回绝对 socketPath，请检查 CLI 版本或设置共享服务地址")
 		}
-		codexLog.Printf("共享 daemon 已就绪: socket=%q elapsed=%s", daemon.SocketPath, time.Since(started))
+		codexLog.Printf("[INFO] 共享 daemon 已就绪: socket=%q elapsed=%s", daemon.SocketPath, time.Since(started))
 		return daemon.SocketPath, nil
 	}
 	socket := strings.TrimPrefix(endpoint, "unix://")
@@ -298,9 +298,9 @@ func proxySocket(ctx context.Context, root, path, endpoint string) (string, erro
 		return "", fmt.Errorf("Codex Unix socket 路径必须是绝对路径：%q", socket)
 	}
 	if socket == "" {
-		codexLog.Print("使用 proxy 默认 socket，跳过 daemon 自动启动")
+		codexLog.Print("[DEBUG] 使用 proxy 默认 socket，跳过 daemon 自动启动")
 	} else {
-		codexLog.Printf("使用指定 app-server: socket=%q，跳过 daemon 自动启动", socket)
+		codexLog.Printf("[DEBUG] 使用指定 app-server: socket=%q，跳过 daemon 自动启动", socket)
 	}
 	return socket, nil
 }
@@ -311,11 +311,11 @@ func codexCommand(ctx context.Context, root, path string, args ...string) *exec.
 	if runtime.GOOS == "darwin" {
 		if shellPath := loginShellPATH(os.Getenv("SHELL")); shellPath != "" {
 			cmd.Env = appendPath(os.Environ(), shellPath)
-			codexLog.Print("启动环境使用登录交互式 shell 的 PATH")
+			codexLog.Print("[DEBUG] 启动环境使用登录交互式 shell 的 PATH")
 		}
 	}
 	hideWindow(cmd)
-	codexLog.Printf("启动进程: executable=%q args=%q cwd=%q", cmd.Path, args, cmd.Dir)
+	codexLog.Printf("[DEBUG] 启动进程: executable=%q args=%q cwd=%q", cmd.Path, args, cmd.Dir)
 	return cmd
 }
 
@@ -347,7 +347,7 @@ func dialServer(ctx context.Context, endpoint string, transport *http.Transport)
 	if transport != nil {
 		options.HTTPClient = &http.Client{Transport: transport}
 	}
-	codexLog.Printf("WebSocket 握手: endpoint=%q proxy=%t bearer=%t", logEndpoint(endpoint), transport != nil, len(options.HTTPHeader) != 0)
+	codexLog.Printf("[DEBUG] WebSocket 握手: endpoint=%q proxy=%t bearer=%t", logEndpoint(endpoint), transport != nil, len(options.HTTPHeader) != 0)
 	conn, _, err := websocket.Dial(ctx, endpoint, &options)
 	if err != nil {
 		return nil, fmt.Errorf("连接 Codex 共享服务：%w", err)
@@ -394,7 +394,7 @@ func (c *rpcClient) notify(method string, params any) error {
 		Method string `json:"method"`
 	}{Method: method, Params: params})
 	if err != nil {
-		codexLog.Printf("连接 %p RPC 通知失败: method=%s error=%v", c, method, err)
+		codexLog.Printf("[ERROR] 连接 %p RPC 通知失败: method=%s error=%v", c, method, err)
 	}
 	return err
 }
@@ -406,7 +406,7 @@ func (c *rpcClient) reply(id json.RawMessage, result any, rpcErr *rpcError) erro
 		ID     json.RawMessage `json:"id"`
 	}{ID: id, Result: result, Error: rpcErr})
 	if err != nil || rpcErr != nil {
-		codexLog.Printf("连接 %p RPC 回复失败: rpcError=%v error=%v", c, rpcErr, err)
+		codexLog.Printf("[ERROR] 连接 %p RPC 回复失败: rpcError=%v error=%v", c, rpcErr, err)
 	}
 	return err
 }
@@ -416,7 +416,7 @@ func (c *rpcClient) reply(id json.RawMessage, result any, rpcErr *rpcError) erro
 func call[T any](c *rpcClient, method string, params any) (result T, err error) {
 	defer func() {
 		if err != nil {
-			codexLog.Printf("连接 %p RPC 失败: method=%s error=%v", c, method, err)
+			codexLog.Printf("[ERROR] 连接 %p RPC 失败: method=%s error=%v", c, method, err)
 		}
 	}()
 	timeout := time.NewTimer(30 * time.Second)

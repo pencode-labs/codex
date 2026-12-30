@@ -134,6 +134,7 @@ func (a *agent) syncConversation(c *conversation) error {
 // expansion state and references survive authoritative snapshot replacement.
 func (a *agent) reconcileObserved(c *conversation, turns []turn) {
 	latest := turns[0]
+	a.recordActivity(c, max(latest.StartedAt, latest.CompletedAt))
 	old := c.items
 	prefix := len(old)
 	for index, i := range old {

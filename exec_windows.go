@@ -81,6 +81,6 @@ func startCodexWithShellParent(cmd *exec.Cmd, current syscall.Token) error {
 	cmd.SysProcAttr.ParentProcess = syscall.Handle(parent)
 	// The desktop shell has no console to inherit; proxies use pipes instead.
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
-	codexLog.Printf("Codex 子进程继承普通桌面进程权限: parent=%d", pid)
+	codexLog.Printf("[DEBUG] Codex 子进程继承普通桌面进程权限: parent=%d", pid)
 	return cmd.Start()
 }

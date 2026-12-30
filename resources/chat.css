@@ -1,8 +1,30 @@
-.codex-workspace { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; color: var(--vscode-editor-foreground); }
+.codex-workspace { position: relative; display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; color: var(--vscode-editor-foreground); font-family: ui; }
 .codex-chat-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.codex-chat-header { position: relative; z-index: 2; display: flex; flex: 0 0 auto; height: 48px; padding: 0 18px; align-items: center; gap: 9px; min-width: 0; color: var(--vscode-descriptionForeground); font-size: 13px; }
+.codex-chat-header img, .codex-new img { flex-shrink: 0; width: 16px; height: 16px; }
+.codex-chat-header img { pointer-events: none; }
+.codex-chat-header span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.codex-project { max-width: 30%; }
+.codex-chat-title { flex: 1; color: var(--vscode-editor-foreground); font-weight: 500; }
+.codex-branch { display: flex; align-items: center; gap: 6px; max-width: 25%; min-width: 0; font-size: 12px; }
+.codex-workspace .codex-chat-header .codex-show-sidebar, .codex-sidebar-backdrop { display: none; }
+.codex-show-sidebar img { transform: rotate(180deg); }
+.codex-workspace[data-sidebar="closed"] .codex-chat-header .codex-show-sidebar { display: flex; }
+.codex-workspace[data-sidebar="closed"] .codex-sidebar { display: none; }
+.codex-welcome { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
+.codex-welcome .codex-composer { flex: 0 0 auto; max-width: 740px; margin: auto; padding-top: 16px; padding-bottom: 64px; }
+.codex-intro { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-bottom: 26px; }
+.codex-intro img { width: 240px; max-width: 100%; height: 88px; }
+.codex-intro h2 { margin: 0; color: var(--vscode-editorWidget-foreground); font-size: 25px; line-height: 1.4; font-weight: 600; }
+.codex-starters { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.codex-composer .codex-starters button { display: flex; align-items: center; gap: 7px; padding: 7px 12px; border: 1px solid var(--vscode-editorGroup-border); border-radius: 9px; color: var(--vscode-editor-foreground); background: transparent; font-family: ui; font-size: 13px; white-space: nowrap; }
+.codex-starters img { width: 15px; height: 15px; flex-shrink: 0; }
+.codex-composer .codex-starters button:hover { background: var(--vscode-list-hoverBackground); }
+.codex-welcome .codex-completion { position: static; margin-top: 8px; }
+.codex-welcome .codex-completion-list { max-height: 180px; }
 .codex-transcript { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
-.codex-transcript, .codex-completion-list, .codex-history-list, .codex-activity-list, .codex-changes-list, .codex-chat pre, .codex-flowchart, .codex-composer textarea { scrollbar-width: thin; scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
-.codex-sidebar { box-sizing: border-box; display: flex; flex-direction: column; flex: 0 0 auto; width: 25%; min-width: 224px; max-width: 310px; min-height: 0; margin: 12px; padding: 12px; overflow: hidden; border: 1px solid var(--vscode-editorGroup-border); border-radius: 14px; background: var(--vscode-sideBar-background); }
+.codex-transcript, .codex-completion-list, .codex-activity-list, .codex-changes-list, .codex-chat pre, .codex-flowchart, .codex-composer textarea { scrollbar-width: thin; scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
+.codex-sidebar { box-sizing: border-box; display: flex; flex-direction: column; flex: 0 0 auto; width: 25%; min-width: 212px; max-width: 268px; min-height: 0; padding: 0 0 4px 4px; }
 .codex-chat-pane > .codex-composer { flex: 0 0 auto; padding-top: 12px; padding-bottom: 16px; }
 .codex-chat, .codex-composer { box-sizing: border-box; width: 100%; max-width: 860px; margin: 0 auto; padding-left: 40px; padding-right: 40px; color: var(--vscode-editor-foreground); font-size: 13px; line-height: 1.6; }
 .codex-chat { display: flex; flex-direction: column; padding-top: 24px; padding-bottom: 48px; font-family: ui; font-size: 14px; line-height: 1.7; }
@@ -62,29 +84,34 @@
 .codex-completion-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .codex-completion-item[aria-selected="true"] .codex-completion-detail { color: var(--vscode-list-activeSelectionForeground); }
 .codex-completion > div > .codex-muted { margin: 6px 8px; }
-.codex-input-card { box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: 12px 8px 8px 12px; border: 1px solid var(--vscode-input-border); border-radius: 22px; background: var(--vscode-input-background); }
+.codex-input-card { box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: 15px 10px 10px 15px; border: 1px solid var(--vscode-input-border); border-radius: 18px; background: color-mix(in srgb, var(--vscode-input-background) 55%, var(--vscode-editorWidget-background)); }
+.codex-input-card:focus-within { border-color: color-mix(in srgb, var(--vscode-focusBorder) 65%, var(--vscode-input-border)); }
 .codex-composer .codex-prompt { display: block; width: 100%; height: 59px; min-height: 59px; max-height: 240px; overflow-y: auto; margin: 0; padding: 0; border: 0; border-radius: 8px; outline: none; resize: none; color: var(--vscode-input-foreground); placeholder-color: var(--vscode-input-placeholderForeground); background: transparent; font-family: ui; font-size: 14px; line-height: 1.5; }
 .codex-composer .codex-prompt:focus { outline: none; }
 .codex-prompt::placeholder { color: var(--vscode-input-placeholderForeground); }
-.codex-input-footer { display: flex; align-items: center; gap: 12px; min-width: 0; height: 28px; margin-top: 8px; }
+.codex-input-footer { display: flex; align-items: center; gap: 4px; min-width: 0; height: 32px; margin-top: 8px; }
 .codex-input-footer img { display: block; flex-shrink: 0; }
 .codex-input-spacer { flex: 1; min-width: 0; }
 .codex-workspace .codex-icon-button { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; min-width: 24px; min-height: 24px; padding: 0; border: 0; border-radius: 8px; color: var(--vscode-foreground); background: transparent; }
 .codex-icon-button img { display: block; flex-shrink: 0; width: 14px; height: 14px; }
-.codex-history-header .codex-icon-button img { width: 16px; height: 16px; }
+.codex-history-header .codex-icon-button img, .codex-chat-header .codex-icon-button img { width: 16px; height: 16px; }
+.codex-workspace .codex-history-header .codex-icon-button, .codex-workspace .codex-chat-header .codex-icon-button { width: 30px; height: 30px; color: var(--vscode-descriptionForeground); }
 .codex-workspace .codex-icon-button:hover { background: var(--vscode-toolbar-hoverBackground); }
 .codex-composer .codex-access { display: flex; align-items: center; gap: 5px; flex-shrink: 0; height: 28px; min-height: 28px; padding: 0 8px; border-radius: 14px; color: var(--vscode-input-foreground); background: transparent; font-size: 12px; white-space: nowrap; }
 .codex-composer .codex-access-full { color: #f47a3c; background: var(--vscode-toolbar-hoverBackground); }
 .codex-composer .codex-access:hover, .codex-composer .codex-access[aria-expanded="true"] { background: var(--vscode-toolbar-hoverBackground); }
 .codex-access img { width: 14px; height: 14px; }
+.codex-access .codex-access-chevron { width: 12px; height: 12px; }
 .codex-composer .codex-model-select { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 240px; height: 28px; padding: 0 10px; border-radius: 14px; color: var(--vscode-input-foreground); background: transparent; font-size: 12px; }
 .codex-model-select span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .codex-model-select .codex-model-effort { flex-shrink: 0; color: var(--vscode-textLink-foreground); }
 .codex-model-select img { width: 12px; height: 12px; }
 .codex-composer .codex-model-select:hover { background: var(--vscode-toolbar-hoverBackground); }
 .codex-composer .codex-model-select[aria-expanded="true"] { background: var(--vscode-toolbar-hoverBackground); }
-.codex-composer .codex-send { border-radius: 50%; background: #a8a8a8; }
-.codex-composer .codex-send:hover { background: #d4d4d4; }
+.codex-workspace .codex-composer .codex-send { width: 32px; height: 32px; border-radius: 50%; background: color-mix(in srgb, var(--vscode-textLink-foreground) 55%, white); }
+.codex-composer .codex-send img { width: 17px; height: 17px; }
+.codex-workspace .codex-composer .codex-send:hover { background: color-mix(in srgb, var(--vscode-textLink-foreground) 35%, white); }
+.codex-workspace .codex-composer .codex-send:disabled { opacity: .55; }
 .codex-attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .codex-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; }
 .codex-image { position: relative; flex-shrink: 0; width: 80px; height: 64px; }
@@ -162,7 +189,7 @@
 .codex-chat .codex-message-edit-send { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 .codex-chat .codex-message-edit-send:hover { background: var(--vscode-button-hoverBackground); }
 .codex-message-edit-footer button:disabled { opacity: .5; }
-.codex-approval h3, .codex-history h3 { font-size: 12px; margin: 0 0 8px; color: var(--vscode-descriptionForeground); }
+.codex-approval h3 { font-size: 12px; margin: 0 0 8px; color: var(--vscode-descriptionForeground); }
 .codex-message h1, .codex-message h2, .codex-message h3, .codex-message h4, .codex-message h5, .codex-message h6 { margin: 24px 0 10px; color: var(--vscode-editor-foreground); font-weight: 700; line-height: 1.4; }
 .codex-message h1 { font-size: 24px; }
 .codex-message h2 { font-size: 20px; }
@@ -276,9 +303,13 @@
 .codex-empty { padding: 48px 0; text-align: center; color: var(--vscode-descriptionForeground); }
 .codex-empty h2 { color: var(--vscode-editor-foreground); font-size: 20px; }
 .codex-status { color: var(--vscode-errorForeground); white-space: pre-wrap; }
-.codex-history { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.codex-history-header { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; margin-bottom: 8px; }
-.codex-history-header h3 { flex: 1; margin: 0; }
+.codex-history { display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 0 10px; overflow: hidden; border-radius: 9px; background: color-mix(in srgb, var(--vscode-sideBar-background) 97%, var(--vscode-sideBar-foreground)); }
+.codex-history-header { display: flex; flex: 0 0 auto; height: 48px; align-items: center; gap: 2px; padding-left: 10px; }
+.codex-history-header h3 { flex: 1; margin: 0; font-size: 14px; font-weight: 600; color: var(--vscode-sideBar-foreground); }
+.codex-new { display: flex; flex: 0 0 auto; align-items: center; gap: 9px; width: 100%; height: 37px; padding: 0 11px; margin-bottom: 4px; border: 1px solid var(--vscode-editorGroup-border); border-radius: 9px; background: var(--vscode-editorWidget-background); color: var(--vscode-sideBar-foreground); font-size: 13px; font-weight: 500; }
+.codex-new:hover { background: var(--vscode-list-hoverBackground); }
+.codex-new[aria-current="true"] { border-color: transparent; color: var(--vscode-textLink-foreground); background: color-mix(in srgb, var(--vscode-textLink-foreground) 13%, var(--vscode-sideBar-background)); }
+.codex-history-group { margin: 16px 10px 5px; font-size: 12px; line-height: 1.5; font-weight: 500; color: var(--vscode-descriptionForeground); }
 .codex-history-spinning { animation: codex-history-spin 1s linear infinite; }
 @keyframes codex-history-spin {
 	from { transform: rotate(0deg); }
@@ -286,26 +317,45 @@
 }
 .codex-history-list > button { padding: 5px 10px; border: 0; border-radius: 8px; color: var(--vscode-descriptionForeground); background: transparent; }
 .codex-history-list > button:enabled:hover { background: var(--vscode-list-hoverBackground); }
-.codex-history button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.codex-history-list { flex: 1; min-height: 0; padding-right: 10px; overflow: auto; }
+.codex-history button:focus-visible, .codex-chat-header button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.codex-history-list { flex: 1; min-height: 0; margin-right: -8px; padding-bottom: 12px; overflow: auto; scrollbar-width: 3px; scrollbar-color: transparent transparent; }
+.codex-history:hover .codex-history-list { scrollbar-color: var(--vscode-scrollbarSlider-background) transparent; }
 .codex-history-entry { position: relative; display: flex; align-items: center; min-width: 0; }
-.codex-history-row { display: block; flex: 1; min-width: 0; padding: 8px 54px 8px 12px; border: 0; border-radius: 8px; text-align: left; color: var(--vscode-sideBar-foreground); background: transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.codex-history-row { display: block; flex: 1; min-width: 0; height: 36px; padding: 0 54px 0 10px; border: 0; border-radius: 8px; font-family: ui; font-size: 13px; text-align: left; color: var(--vscode-sideBar-foreground); background: transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .codex-history-entry:hover .codex-history-row { background: var(--vscode-list-hoverBackground); }
 .codex-history-entry .codex-history-row[aria-current="true"] { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); }
-.codex-history-actions { position: absolute; top: 0; right: 6px; bottom: 0; display: flex; align-items: center; justify-content: flex-end; width: 40px; gap: 6px; pointer-events: none; }
+.codex-history-actions { position: absolute; top: 0; right: 9px; bottom: 0; display: flex; align-items: center; justify-content: flex-end; width: 42px; gap: 6px; pointer-events: none; }
+.codex-history-time { position: absolute; right: 0; font-size: 11px; line-height: 16px; top: 10px; white-space: nowrap; color: var(--vscode-descriptionForeground); }
+.codex-history-row[aria-current="true"] + .codex-history-actions .codex-history-time { color: var(--vscode-list-activeSelectionForeground); }
+.codex-history-entry:hover .codex-history-time, .codex-history-actions:focus-within .codex-history-time { opacity: 0; }
 .codex-history-actions > .codex-icon-button { width: 20px; height: 20px; min-width: 20px; min-height: 20px; border-radius: 4px; opacity: 0; pointer-events: none; }
 .codex-history-entry:hover .codex-history-actions > .codex-icon-button, .codex-history-actions > .codex-icon-button:focus-visible { opacity: 1; pointer-events: auto; }
 .codex-history-row[aria-current="true"] + .codex-history-actions > .codex-icon-button { color: var(--vscode-list-activeSelectionForeground); }
-@media (max-width: 720px) {
+@media (max-width: 1140px) {
 	.codex-chat, .codex-composer { padding-left: 20px; padding-right: 20px; }
 	.codex-chat { padding-top: 16px; padding-bottom: 32px; }
 	.codex-chat th, .codex-chat td { padding-right: 8px; }
 	.codex-completion { left: 20px; right: 20px; }
 	.codex-user { max-width: 90%; }
-	.codex-workspace { flex-direction: column; }
-	.codex-chat-pane { flex: 1 1 65%; }
 	.codex-chat-pane > .codex-composer { padding-bottom: 12px; }
-	.codex-sidebar { flex: 0 1 auto; width: auto; min-width: 0; max-width: none; max-height: 35%; }
+	.codex-composer .codex-starters button { padding: 7px 9px; gap: 5px; }
+	.codex-intro h2 { font-size: 22px; }
+}
+@media (max-width: 920px) {
+	.codex-sidebar { display: none; }
+	.codex-sidebar-backdrop { display: block; position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 11; padding: 0; border: 0; background: rgba(8, 11, 18, .24); }
+	.codex-workspace[data-sidebar="open"] .codex-sidebar { display: flex; position: absolute; top: 0; left: 0; z-index: 12; width: 84%; height: 100%; min-width: 0; }
+	.codex-workspace .codex-chat-header .codex-show-sidebar { display: flex; }
+	.codex-chat-header { padding: 0 12px; }
+	.codex-branch { display: none; }
+}
+@media (max-width: 710px) {
+	.codex-chat, .codex-composer { padding-left: 12px; padding-right: 12px; }
+	.codex-completion { left: 12px; right: 12px; }
+	.codex-starters { gap: 5px; }
+	.codex-composer .codex-starters button { font-size: 12px; padding: 7px 5px; }
+	.codex-access .codex-access-chevron { display: none; }
+	.codex-composer .codex-access, .codex-composer .codex-model-select { padding: 0 4px; gap: 4px; }
 }
 
 .codex-history-running { display: block; flex: 0 0 auto; width: 14px; height: 14px; color: var(--vscode-descriptionForeground); animation: codex-history-spin 1s linear infinite; }

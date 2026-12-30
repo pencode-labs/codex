@@ -67,7 +67,7 @@ func (s *chatMarkdownState) writeCodeBlock(w io.StringWriter, source []byte, blo
 		wrapped = s.item != nil && s.item.wrappedCode[wrapRef]
 		s.bindings = append(s.bindings, peb.EditorBinding{Ref: wrapRef, Kind: "click"})
 		b.Open("button", "type", "button", "class", "codex-icon-button", "data-ref", wrapRef, "title", "自动换行", "aria-label", "自动换行", "aria-pressed", strconv.FormatBool(wrapped))
-		b.Element("img", "src", "resources/icons/wrap-text.svg", "alt", "")
+		b.Element("img", "data-pencode-icon", "word-wrap", "data-ref", "wrap-code-icon/"+id, "alt", "")
 		b.End()
 	}
 	b.Open("button", "type", "button", "class", "codex-icon-button", "data-ref", "copy-code/"+id, "title", "复制代码", "aria-label", "复制代码", "data-pencode-copy", code)

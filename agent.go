@@ -90,12 +90,18 @@ type turn struct {
 	CompletedAt int64        `json:"completedAt"`
 }
 type thread struct {
+	GitInfo struct {
+		Branch string `json:"branch"`
+	} `json:"gitInfo"`
 	Model           string       `json:"model"`
 	ReasoningEffort string       `json:"reasoningEffort"`
 	ID              string       `json:"id"`
 	Name            string       `json:"name"`
 	Preview         string       `json:"preview"`
 	Status          threadStatus `json:"status"`
+	stamp           string
+	UpdatedAt       int64 `json:"updatedAt"`
+	CreatedAt       int64 `json:"createdAt"`
 }
 type threadStatus struct {
 	Type string `json:"type"`
@@ -169,8 +175,37 @@ func (p *threadPage) contains(id string) bool {
 }
 
 func (p *threadPage) include(t thread) {
-	if !p.contains(t.ID) {
-		p.Data = slices.Insert(p.Data, 0, t)
+	at := t.timestamp()
+	i := 0
+	for j := range p.Data {
+		row := &p.Data[j]
+		if row.ID == t.ID {
+			if at <= row.timestamp() {
+				return
+			}
+			row.UpdatedAt, row.stamp = at, ""
+			t = *row
+			copy(p.Data[i+1:j+1], p.Data[i:j])
+			p.Data[i] = t
+			return
+		}
+		if row.timestamp() > at {
+			i = j + 1
+		}
+	}
+	p.Data = slices.Insert(p.Data, i, t)
+}
+
+func (t *thread) timestamp() int64 { return max(t.UpdatedAt, t.CreatedAt) }
+
+func (a *agent) recordActivity(c *conversation, at int64) {
+	if at <= c.timestamp() || c.ID == "" {
+		return
+	}
+	c.UpdatedAt, c.stamp = at, ""
+	if c.context.ProjectPath == a.context.ProjectPath {
+		a.history.include(c.thread)
+		a.historyDirty = true
 	}
 }
 
@@ -203,6 +238,7 @@ type agent struct {
 	executablePath                             string
 	serverURL                                  string
 	chatPaneHTML, promptID                     string
+	sidebar                                    string
 	renameID, renameValue                      string
 	modelError                                 string
 	history                                    threadPage
@@ -312,12 +348,12 @@ func (a *agent) reportError(err error) {
 	b := markup.Acquire()
 	defer b.Release()
 	b.TextElement("p", err.Error())
-	fmt.Fprintln(stderrWriter, err)
+	codexLog.Print("[ERROR] ", err)
 	if err := a.publisher.Show(peb.UI{
 		ID: "error", Title: "Codex", Kind: peb.Notification, Severity: peb.NotificationError, Context: a.context,
 		View: &peb.EditorView{HTML: b.String(), CSS: "p { white-space: pre-wrap; }"},
 	}); err != nil {
-		fmt.Fprintln(stderrWriter, err)
+		codexLog.Print("[ERROR] ", err)
 	}
 }
 
@@ -360,6 +396,9 @@ func (a *agent) dirty() bool {
 
 // Switching or closing the view keeps live subscriptions and approvals intact.
 func (a *agent) selectConversation(c *conversation) {
+	if a.sidebar == "open" {
+		a.sidebar = ""
+	}
 	a.dismissCompletion()
 	a.completion.dismissed = ""
 	if a.selected != c {
@@ -540,6 +579,7 @@ func (a *agent) handleCommand(cmd command) error {
 		a.workspaceHidden = e.Event.Value == "hidden"
 		if !a.workspaceHidden {
 			a.markViewed(a.selected)
+			a.historyDirty = true
 		}
 		if a.workspaceHidden {
 			return a.closeComposerMenus()
@@ -579,6 +619,17 @@ func (a *agent) handleCommand(cmd command) error {
 		case "new":
 			a.selectConversation(nil)
 			return a.closeComposerMenus()
+		case "open-sidebar", "close-sidebar", "dismiss-sidebar":
+			switch e.Event.Ref {
+			case "open-sidebar":
+				a.sidebar = "open"
+			case "close-sidebar":
+				a.sidebar = "closed"
+			default:
+				a.sidebar = ""
+			}
+			a.historyDirty = true
+			return a.closeComposerMenus()
 		case "send":
 			return a.send()
 		case "stop":
@@ -613,6 +664,10 @@ func (a *agent) handleCommand(cmd command) error {
 				return a.loadHistory(c)
 			}
 		default:
+			if strings.HasPrefix(e.Event.Ref, "starter/") {
+				a.applyStarter(e.Event.Ref)
+				return nil
+			}
 			if a.toggleTranscript(e.Event.Ref) {
 				return nil
 			}
@@ -812,7 +867,7 @@ func (a *agent) sendMessage(c *conversation, prompt string, files []string, imag
 		if err == nil {
 			return
 		}
-		fmt.Fprintln(stderrWriter, err)
+		codexLog.Print("[ERROR] ", err)
 		if message == nil {
 			if retry.pending {
 				retry.sendError, retry.html = err.Error(), ""
@@ -1007,6 +1062,7 @@ func (a *agent) startTurnWithEffort(c *conversation, inputs []input, effort stri
 		c.files.id, c.files.ref = result.Turn.ID, "changes/"+result.Turn.ID
 	}
 	c.Model, c.ReasoningEffort = cmp.Or(a.model, c.Model), effort
+	a.recordActivity(c, cmp.Or(result.Turn.StartedAt, initialProgress.started.Unix()))
 	// Completion of the previous turn can arrive while this start is pending.
 	// Only completion belonging to the returned turn may clear its busy state.
 	progress := c.turnProgress(result.Turn.ID)
@@ -1076,6 +1132,10 @@ func (a *agent) listHistory(cursor string) error {
 		page.Data = slices.DeleteFunc(page.Data, func(t thread) bool { return a.history.contains(t.ID) })
 		page.Data = append(a.history.Data, page.Data...)
 	}
+	// Pages may overlap locally retained threads or contain undated entries.
+	slices.SortStableFunc(page.Data, func(x, y thread) int {
+		return cmp.Compare(y.timestamp(), x.timestamp())
+	})
 	// Newly started threads may not have reached the server's history index yet.
 	for _, c := range a.conversations {
 		if c.context.ProjectPath == a.context.ProjectPath {
@@ -1423,7 +1483,7 @@ func (a *agent) onMessage(message envelope) {
 			Status   threadStatus `json:"status"`
 		}
 		if err := json.Unmarshal(message.Params, &event); err != nil {
-			fmt.Fprintln(stderrWriter, err)
+			codexLog.Print("[ERROR] ", err)
 		} else {
 			a.updateThreadStatus(event.ThreadID, event.Status)
 		}
@@ -1437,7 +1497,7 @@ func (a *agent) onMessage(message envelope) {
 			WillRetry bool       `json:"willRetry"`
 		}
 		if err := json.Unmarshal(message.Params, &event); err != nil {
-			fmt.Fprintln(stderrWriter, err)
+			codexLog.Print("[ERROR] ", err)
 			return
 		}
 		c := a.conversations[event.ThreadID]
@@ -1445,7 +1505,11 @@ func (a *agent) onMessage(message envelope) {
 			return
 		}
 		detail := event.Error.description()
-		codexLog.Printf("thread=%s turn=%s willRetry=%t %s", event.ThreadID, event.TurnID, event.WillRetry, detail)
+		level := "ERROR"
+		if event.WillRetry {
+			level = "WARN"
+		}
+		codexLog.Printf("[%s] %s thread=%s turn=%s willRetry=%t", level, detail, event.ThreadID, event.TurnID, event.WillRetry)
 		if event.WillRetry {
 			if p := c.progress; p != nil && !p.complete && p.id == event.TurnID {
 				p.retryStatus = detail
@@ -1467,7 +1531,7 @@ func (a *agent) onMessage(message envelope) {
 		StartedAtMs int64           `json:"startedAtMs"`
 	}
 	if err := json.Unmarshal(message.Params, &event); err != nil {
-		fmt.Fprintln(stderrWriter, err)
+		codexLog.Print("[ERROR] ", err)
 		return
 	}
 	if message.Method == "thread/name/updated" {
@@ -1545,6 +1609,7 @@ func (a *agent) onMessage(message envelope) {
 		appendText(&i.output, event.Delta)
 		i.html = ""
 	case "turn/started":
+		a.recordActivity(c, cmp.Or(event.Turn.StartedAt, time.Now().Unix()))
 		c.turnRevision++
 		c.interrupted = false
 		a.setBusy(c, true)
@@ -1558,6 +1623,7 @@ func (a *agent) onMessage(message envelope) {
 			c.files.ref = "changes/" + event.Turn.ID
 		}
 	case "turn/completed":
+		a.recordActivity(c, cmp.Or(event.Turn.CompletedAt, time.Now().Unix()))
 		if event.Turn.Status == "completed" && (c != a.selected || !a.workspaceOpen || a.workspaceHidden) {
 			c.unread, a.historyDirty = true, true
 		}

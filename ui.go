@@ -58,12 +58,12 @@ func (a *agent) flush() {
 		view = a.historyView()
 	}
 	if err := a.publisher.Show(peb.UI{ID: "composer", Title: title, Kind: peb.EditorTab, Context: a.context, View: view, Busy: busy, Unread: unread}); err != nil {
-		fmt.Fprintln(stderrWriter, err)
+		codexLog.Print("[ERROR] ", err)
 		return
 	}
 	if a.revealWorkspace {
 		if err := a.publisher.Show(peb.UI{ID: "composer", Title: title, Kind: peb.EditorTab, Context: a.context, Busy: busy, Unread: unread}); err != nil {
-			fmt.Fprintln(stderrWriter, err)
+			codexLog.Print("[ERROR] ", err)
 			return
 		}
 		a.revealWorkspace = false
@@ -98,36 +98,35 @@ func (a *agent) composerAction() string {
 func (a *agent) composerView() *peb.EditorView {
 	b := markup.Acquire()
 	defer b.Release()
-	b.Open("main", "class", "codex-workspace", "data-pencode-layout", "fill")
-	bindings := a.renderHistory(b, make([]peb.EditorBinding, 0, 16+2*len(a.history.Data)))
+	bindings := a.beginWorkspace(b, make([]peb.EditorBinding, 0, 16+2*len(a.history.Data)))
 	historyBindings := len(bindings)
 	pane := b.Open("section", "class", "codex-chat-pane")
-	key := ""
-	if a.selected != nil {
-		key = a.selected.ID
+	title, status, busy := "新会话", a.status, false
+	c := a.selected
+	if c != nil {
+		title, status, busy = c.title(), cmp.Or(c.syncError, c.status, status), c.busy
 	}
-	b.Open("div", "class", "codex-transcript", "data-ref", "transcript", "data-pencode-selectable", "", "data-pencode-scroll", "end", "data-pencode-scroll-key", key)
-	status := a.status
-	if a.selected != nil && a.selected.status != "" {
-		status = a.selected.status
-	}
-	if a.selected != nil && a.selected.syncError != "" {
-		status = a.selected.syncError
-	}
-	if a.selected != nil {
-		bindings = a.selected.render(b, bindings, status, a.sending)
+	bindings = a.renderChatHeader(b, bindings, title)
+	welcome := c == nil && a.sending == nil
+	if welcome {
+		b.Open("div", "class", "codex-welcome")
 	} else {
-		empty := conversation{context: a.context}
-		bindings = empty.render(b, bindings, status, a.sending)
+		if c == nil {
+			c = &conversation{context: a.context}
+		}
+		b.Open("div", "class", "codex-transcript", "data-ref", "transcript", "data-pencode-selectable", "", "data-pencode-scroll", "end", "data-pencode-scroll-key", c.ID)
+		bindings = c.render(b, bindings, status, a.sending)
+		b.End()
 	}
-	b.End()
 	p := a.permission()
-	draft, title := a.drafts[a.context.ProjectPath], "新会话"
-	busy := false
-	if a.selected != nil {
-		draft, title, busy = a.selected.draft, a.selected.title(), a.selected.busy
-	}
 	b.Open("section", "class", "codex-composer")
+	if welcome {
+		b.Open("div", "class", "codex-intro")
+		b.Element("img", "src", "resources/icons/workspace.svg", "alt", "")
+		b.TextElement("h2", "与 Codex 一起工作")
+		b.End()
+		renderChatStatus(b, status)
+	}
 	if a.selected != nil {
 		if q := a.selected.question(""); q != nil {
 			bindings = q.render(b, bindings)
@@ -170,7 +169,11 @@ func (a *agent) composerView() *peb.EditorView {
 		}
 		b.End()
 	}
-	prompt := b.TextElement("textarea", draft, "id", cmp.Or(a.promptID, codexPromptID), "data-ref", "prompt", "data-pencode-markdown-links", "", "data-pencode-autosize", "", "data-pencode-paste-images", "", "data-pencode-submit-on-enter", "form", "class", "codex-prompt", "aria-label", "给 Codex 的任务", "placeholder", "和 Codex 一起工作，/ 选择技能，@ 引用文件或文件夹", "rows", "3")
+	placeholder := "继续对话，@ 引用文件，/ 选择技能"
+	if welcome {
+		placeholder = "描述任务，@ 引用文件，/ 选择技能"
+	}
+	prompt := b.TextElement("textarea", a.draft(), "id", cmp.Or(a.promptID, codexPromptID), "data-ref", "prompt", "data-pencode-markdown-links", "", "data-pencode-autosize", "", "data-pencode-paste-images", "", "data-pencode-submit-on-enter", "form", "class", "codex-prompt", "aria-label", "给 Codex 的任务", "placeholder", placeholder, "rows", "3")
 	if a.completion.kind != 0 {
 		prompt.SetAttr("data-pencode-completion", "true")
 		prompt.SetAttr("aria-expanded", "true")
@@ -185,7 +188,7 @@ func (a *agent) composerView() *peb.EditorView {
 	}
 	b.Open("div", "class", "codex-input-footer")
 	b.Open("button", "data-ref", "add-file", "class", "codex-icon-button", "type", "button", "title", "添加文件", "aria-label", "添加文件", "aria-haspopup", "dialog")
-	b.Element("img", "src", "resources/icons/plus.svg", "alt", "")
+	b.Element("img", "data-ref", "add-file-icon", "data-pencode-icon", "add", "alt", "")
 	b.End()
 	class, label := "codex-access", p.label
 	if p.sandbox == "danger-full-access" {
@@ -195,6 +198,7 @@ func (a *agent) composerView() *peb.EditorView {
 	b.Open("button", "data-ref", "permission-settings", "class", class, "type", "button", "aria-haspopup", "menu", "aria-label", "权限设置", "aria-expanded", strconv.FormatBool(a.permissionSettings), "title", p.title)
 	b.Element("img", "src", p.icon, "alt", "")
 	b.TextElement("span", label)
+	b.Element("img", "class", "codex-access-chevron", "src", "resources/icons/chevron-down.svg", "alt", "")
 	b.End()
 	b.Element("span", "class", "codex-input-spacer")
 	b.Open("button", "data-ref", "model-settings", "class", "codex-model-select", "type", "button", "aria-haspopup", "menu", "title", "选择模型", "aria-label", "选择模型", "aria-expanded", strconv.FormatBool(a.modelSettings))
@@ -234,6 +238,12 @@ func (a *agent) composerView() *peb.EditorView {
 	if action != "" {
 		bindings = append(bindings, peb.EditorBinding{Ref: action, Kind: "click"})
 	}
+	if welcome {
+		if a.completion.kind == 0 {
+			bindings = renderStarters(b, bindings)
+		}
+		b.End()
+	}
 	b.End()
 	b.End()
 	a.composerBindings = bindings[historyBindings:]
@@ -246,24 +256,25 @@ func (a *agent) composerView() *peb.EditorView {
 func (a *agent) historyView() *peb.EditorView {
 	b := markup.Acquire()
 	defer b.Release()
-	b.Open("main", "class", "codex-workspace", "data-pencode-layout", "fill")
-	bindings := a.renderHistory(b, make([]peb.EditorBinding, 0, len(a.composerBindings)+2*len(a.history.Data)+3))
+	bindings := a.beginWorkspace(b, make([]peb.EditorBinding, 0, len(a.composerBindings)+2*len(a.history.Data)+5))
 	b.Embed(a.chatPaneHTML)
 	bindings = append(bindings, a.composerBindings...)
 	b.End()
 	return &peb.EditorView{HTML: b.String(), CSS: chatCSS, Events: bindings}
 }
 
-func (a *agent) renderHistory(b *markup.Builder, bindings []peb.EditorBinding) []peb.EditorBinding {
-	bindings = append(bindings, peb.EditorBinding{Ref: "new", Kind: "click"}, peb.EditorBinding{Ref: "refresh-history", Kind: "click"})
+func (a *agent) beginWorkspace(b *markup.Builder, bindings []peb.EditorBinding) []peb.EditorBinding {
+	b.Open("main", "class", "codex-workspace", "data-pencode-layout", "fill", "data-sidebar", a.sidebar)
+	if a.sidebar == "open" {
+		b.Element("button", "type", "button", "class", "codex-sidebar-backdrop", "data-ref", "dismiss-sidebar", "aria-label", "关闭会话列表")
+		bindings = append(bindings, peb.EditorBinding{Ref: "dismiss-sidebar", Kind: "click"})
+	}
+	bindings = append(bindings, peb.EditorBinding{Ref: "new", Kind: "click"}, peb.EditorBinding{Ref: "refresh-history", Kind: "click"}, peb.EditorBinding{Ref: "close-sidebar", Kind: "click"})
 	b.Open("aside", "class", "codex-sidebar", "aria-label", "历史会话")
 	b.Open("section", "class", "codex-history")
 
 	b.Open("div", "class", "codex-history-header", "data-ref", "history-header", "data-pencode-region", "")
-	b.TextElement("h3", "当前项目的会话")
-	b.Open("button", "data-ref", "new", "class", "codex-icon-button", "type", "button", "title", "新会话", "aria-label", "新会话")
-	b.Element("img", "data-ref", "new-icon", "data-pencode-icon", "add", "alt", "")
-	b.End()
+	b.TextElement("h3", "项目会话")
 	label := "刷新会话"
 	if a.historyLoading {
 		label = "正在加载会话"
@@ -276,22 +287,35 @@ func (a *agent) renderHistory(b *markup.Builder, bindings []peb.EditorBinding) [
 		icon.SetAttr("class", "codex-history-spinning")
 	}
 	b.End()
+	b.Open("button", "data-ref", "close-sidebar", "class", "codex-icon-button", "type", "button", "title", "收起会话侧栏", "aria-label", "收起会话侧栏")
+	b.Element("img", "src", "resources/icons/panel-left.svg", "alt", "")
+	b.End()
+	b.End()
+	b.Open("button", "data-ref", "new", "class", "codex-new", "type", "button", "aria-current", strconv.FormatBool(a.selected == nil))
+	b.Element("img", "src", "resources/icons/square-pen.svg", "alt", "")
+	b.Text("新会话")
 	b.End()
 	b.Open("div", "class", "codex-history-list", "data-ref", "history-list", "data-pencode-region", "", "data-pencode-scroll", "preserve", "data-pencode-scroll-key", a.context.ProjectPath)
 	if a.showHistory {
 		if len(a.history.Data) == 0 {
 			b.TextElement("p", "暂无历史会话。发送第一条消息开始工作。", "class", "codex-muted")
 		}
-		for _, t := range a.history.Data {
+		calendar := historyCalendar(time.Now())
+		group := ""
+		for i := range a.history.Data {
+			t := &a.history.Data[i]
+			heading, stamp := calendar.label(t)
+			if heading != group {
+				b.TextElement("h4", heading, "class", "codex-history-group")
+				group = heading
+			}
 			ref := "history/" + t.ID
 			b.Open("div", "class", "codex-history-entry")
-			b.Open("button", "class", "codex-history-row", "type", "button", "data-ref", ref, "aria-current", strconv.FormatBool(a.selected != nil && a.selected.ID == t.ID))
 			title := t.Name
 			if title == "" {
 				title = shortTitle(t.Preview)
 			}
-			b.Text(title)
-			b.End()
+			b.TextElement("button", title, "class", "codex-history-row", "type", "button", "data-ref", ref, "aria-current", strconv.FormatBool(a.selected != nil && a.selected.ID == t.ID), "title", title)
 			renameRef := "rename/" + t.ID
 			b.Open("div", "class", "codex-history-actions")
 			b.Open("button", "class", "codex-icon-button", "type", "button", "data-ref", renameRef, "title", "修改会话标题", "aria-label", "修改会话标题", "aria-haspopup", "dialog")
@@ -302,6 +326,8 @@ func (a *agent) renderHistory(b *markup.Builder, bindings []peb.EditorBinding) [
 				b.Element("img", "class", "codex-history-running", "src", "resources/icons/loader-circle.svg", "role", "status", "aria-label", "会话运行中", "title", "会话运行中", "alt", "")
 			} else if c != nil && c.unread {
 				b.Element("span", "class", "codex-history-unread", "role", "status", "aria-label", "会话已完成，尚未查看", "title", "会话已完成，尚未查看")
+			} else if stamp != "" {
+				b.TextElement("span", stamp, "class", "codex-history-time")
 			}
 			b.End()
 			b.End()

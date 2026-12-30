@@ -35,7 +35,7 @@ func TestConnectionDiagnostics(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"[Codex]", "source=auto", "cwd=" + `"` + root + `"`,
+		"[INFO]", "[DEBUG]", "source=auto", "cwd=" + `"` + root + `"`,
 		"探测默认 app-server", "启动共享 daemon", `args=["app-server" "daemon" "start"]`,
 		"共享 daemon 已就绪", "复用已有 app-server", `args=["app-server" "proxy" "--sock"`,
 		"proxy 已启动: pid=", "WebSocket 握手:", "bearer=true", "WebSocket 已就绪",

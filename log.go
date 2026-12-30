@@ -6,7 +6,7 @@ import (
 )
 
 // stderr is streamed to the host's Output channel; stdout carries the SDK protocol.
-var codexLog = log.New(stderrWriter, "[Codex] ", log.LstdFlags|log.Lmicroseconds)
+var codexLog = log.New(stderrWriter, "", 0)
 
 func logEndpoint(endpoint string) string {
 	u, err := url.Parse(endpoint)

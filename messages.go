@@ -101,7 +101,7 @@ func (i *chatItem) renderMessageActions(b *markup.Builder) {
 	}
 	if i.data.ID != "" {
 		b.Open("button", "type", "button", "class", "codex-icon-button", "data-ref", "copy-message/"+i.data.ID, "data-pencode-copy", i.text.String(), "title", "复制消息", "aria-label", "复制消息")
-		b.Element("img", "data-pencode-icon", "copy", "data-ref", "copy-message-icon/"+i.data.ID, "src", "resources/icons/copy.svg", "alt", "")
+		b.Element("img", "data-pencode-icon", "copy", "data-ref", "copy-message-icon/"+i.data.ID, "alt", "")
 		b.End()
 		if !i.pending && i.files != nil && i.files.id != "" {
 			ref := "edit-message/" + i.data.ID

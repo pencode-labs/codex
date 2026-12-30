@@ -205,14 +205,14 @@ func (a *agent) finishTitle(job *titleJob) error {
 	}
 	c.titleJob, c.dirty = nil, true
 	if job.err != nil {
-		fmt.Fprintln(stderrWriter, "Codex 自动标题：", job.err)
+		codexLog.Print("[WARN] 自动标题生成失败：", job.err)
 		return nil
 	}
 	if c.Name != "" {
 		return nil
 	}
 	if err := a.setThreadName(job.id, job.title); err != nil {
-		fmt.Fprintln(stderrWriter, "Codex 保存自动标题：", err)
+		codexLog.Print("[WARN] 保存自动标题失败：", err)
 	}
 	return nil
 }
