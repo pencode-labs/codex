@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -100,7 +99,7 @@ func (a *agent) composerView() *peb.EditorView {
 	defer b.Release()
 	bindings := a.beginWorkspace(b, make([]peb.EditorBinding, 0, 16+2*len(a.history.Data)))
 	historyBindings := len(bindings)
-	pane := b.Open("section", "class", "codex-chat-pane")
+	pane := b.Open("section", "id", "pencode-extension-codex-chat", "class", "codex-chat-pane")
 	title, status, busy := "新会话", a.status, false
 	c := a.selected
 	if c != nil {
@@ -145,7 +144,7 @@ func (a *agent) composerView() *peb.EditorView {
 			previewRef := "preview-image/" + strconv.Itoa(index)
 			removeRef := "remove-image/" + strconv.Itoa(index)
 			b.Open("div", "class", "codex-image")
-			b.Open("button", "class", "codex-image-open", "type", "button", "data-ref", previewRef, "title", "预览图片", "aria-haspopup", "dialog", "aria-label", "预览图片 "+strconv.Itoa(index+1))
+			b.Open("button", "class", "codex-image-open", "type", "button", "data-ref", previewRef, "title", cmp.Or(image.path, "预览图片"), "aria-haspopup", "dialog", "aria-label", "预览图片 "+strconv.Itoa(index+1))
 			b.Element("img", "src", image.preview, "alt", "待发送图片")
 			b.End()
 			b.Open("button", "class", "codex-icon-button codex-image-remove", "type", "button", "data-ref", removeRef, "title", "移除图片", "aria-label", "移除图片 "+strconv.Itoa(index+1))
@@ -156,24 +155,16 @@ func (a *agent) composerView() *peb.EditorView {
 		}
 		b.End()
 	}
-	files := a.attachments[a.attachmentScope()]
-	if len(files) > 0 {
-		b.Open("div", "class", "codex-attachments", "aria-label", "附加文件")
-		for index, path := range files {
-			ref := "remove-file/" + strconv.Itoa(index)
-			b.Open("button", "class", "codex-attachment", "type", "button", "data-ref", ref, "title", path, "aria-label", "移除文件 "+path)
-			b.TextElement("span", filepath.Base(path))
-			b.TextElement("span", "×", "aria-hidden", "true")
-			b.End()
-			bindings = append(bindings, peb.EditorBinding{Ref: ref, Kind: "click"})
-		}
-		b.End()
+	uploading := a.uploading()
+	if uploading {
+		b.TextElement("p", "正在上传附件…", "class", "codex-muted", "role", "status")
 	}
+	bindings = renderAttachments(b, bindings, a.attachments[a.attachmentScope()], "", true)
 	placeholder := "继续对话，@ 引用文件，/ 选择技能"
 	if welcome {
 		placeholder = "描述任务，@ 引用文件，/ 选择技能"
 	}
-	prompt := b.TextElement("textarea", a.draft(), "id", cmp.Or(a.promptID, codexPromptID), "data-ref", "prompt", "data-pencode-markdown-links", "", "data-pencode-autosize", "", "data-pencode-paste-images", "", "data-pencode-submit-on-enter", "form", "class", "codex-prompt", "aria-label", "给 Codex 的任务", "placeholder", placeholder, "rows", "3")
+	prompt := b.TextElement("textarea", a.draft(), "id", cmp.Or(a.promptID, codexPromptID), "data-ref", "prompt", "data-pencode-markdown-links", "", "data-pencode-autosize", "", "data-pencode-paste-images", "", "data-pencode-paste-files", "pencode-extension-codex-chat", "data-pencode-submit-on-enter", "form", "class", "codex-prompt", "aria-label", "给 Codex 的任务", "placeholder", placeholder, "rows", "3")
 	if a.completion.kind != 0 {
 		prompt.SetAttr("data-pencode-completion", "true")
 		prompt.SetAttr("aria-expanded", "true")
@@ -187,7 +178,7 @@ func (a *agent) composerView() *peb.EditorView {
 		prompt.SetAttr("data-pencode-caret", strconv.Itoa(a.completion.caret)+":"+strconv.FormatUint(a.completion.revision, 10))
 	}
 	b.Open("div", "class", "codex-input-footer")
-	b.Open("button", "data-ref", "add-file", "class", "codex-icon-button", "type", "button", "title", "添加文件", "aria-label", "添加文件", "aria-haspopup", "dialog")
+	b.Open("button", "data-ref", "add-file", "data-pencode-action", "pick-files", "class", "codex-icon-button", "type", "button", "title", "添加文件，也可粘贴或拖入视频和文件", "aria-label", "添加文件", "aria-haspopup", "dialog")
 	b.Element("img", "data-ref", "add-file-icon", "data-pencode-icon", "add", "alt", "")
 	b.End()
 	class, label := "codex-access", p.label
@@ -209,7 +200,15 @@ func (a *agent) composerView() *peb.EditorView {
 	b.Element("img", "src", "resources/icons/chevron-down.svg", "alt", "")
 	b.End()
 	action := a.composerAction()
+	if uploading && (action == "send" || action == "continue") {
+		action = "upload"
+	}
 	switch action {
+	case "upload":
+		b.Open("button", "class", "codex-icon-button codex-send", "type", "button", "disabled", "", "title", "正在上传附件", "aria-label", "正在上传附件")
+		b.Element("img", "src", "resources/icons/arrow-up.svg", "alt", "")
+		b.End()
+		action = ""
 	case "":
 		b.Open("button", "class", "codex-icon-button codex-send", "type", "button", "disabled", "", "title", "任务正在其他客户端执行，请在原客户端停止", "aria-label", "正在其他客户端执行")
 		b.Element("img", "src", "resources/icons/square.svg", "alt", "")
@@ -234,7 +233,7 @@ func (a *agent) composerView() *peb.EditorView {
 	b.End()
 	b.End()
 	bindings = a.renderCompletion(b, bindings)
-	bindings = append(bindings, peb.EditorBinding{Ref: "prompt", Kind: "input"}, peb.EditorBinding{Ref: "form", Kind: "submit"}, peb.EditorBinding{Ref: "add-file", Kind: "click"}, peb.EditorBinding{Ref: "permission-settings", Kind: "click"}, peb.EditorBinding{Ref: "model-settings", Kind: "click"})
+	bindings = append(bindings, peb.EditorBinding{Ref: "prompt", Kind: "input"}, peb.EditorBinding{Ref: "form", Kind: "submit"}, peb.EditorBinding{Ref: "permission-settings", Kind: "click"}, peb.EditorBinding{Ref: "model-settings", Kind: "click"})
 	if action != "" {
 		bindings = append(bindings, peb.EditorBinding{Ref: action, Kind: "click"})
 	}
@@ -621,7 +620,8 @@ func (i *chatItem) render(b *markup.Builder, root, scope string) {
 		section.SetAttr("data-pencode-region", "")
 	}
 	if i.data.Type == "userMessage" {
-		i.linkBindings = i.renderImages(b, i.linkBindings)
+		i.linkBindings = i.renderImages(b, i.linkBindings, root)
+		i.linkBindings = renderAttachments(b, i.linkBindings, i.attachments, i.data.ID, false)
 		if i.text.Len() > 0 {
 			b.Open("div", "class", "codex-user-bubble")
 		}

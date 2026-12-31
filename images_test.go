@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -164,7 +165,14 @@ func TestSendImagesWithTextAndRetry(t *testing.T) {
 				if err := decoder.Decode(&request); err != nil {
 					t.Fatal(err)
 				}
-				if request.Method != "turn/start" || len(request.Params.Input) != 2 || request.Params.Input[0].Text != prompt || request.Params.Input[1].Type != "image" || request.Params.Input[1].URL != source {
+				parts := request.Params.Input
+				if prompt != "" {
+					if len(parts) == 0 || parts[0].Text != prompt {
+						t.Fatal("missing image prompt")
+					}
+					parts = parts[1:]
+				}
+				if request.Method != "turn/start" || len(parts) != 1 || parts[0].Type != "image" || parts[0].URL != source {
 					t.Fatalf("image was not sent alongside text: %+v", request)
 				}
 			}
@@ -275,5 +283,38 @@ func TestSentImagePreviewsSurviveCachedRendersAndHistory(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSelectedImageUsesLocalImageAndRestoresThumbnail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "图片 & notes.png")
+	writeViewedImage(t, path)
+	var output bytes.Buffer
+	client := &rpcClient{ctx: t.Context(), writer: json.NewEncoder(&output), messages: make(chan envelope, 1)}
+	client.messages <- envelope{ID: json.RawMessage(`1`), Result: json.RawMessage(`{"turn":{"id":"turn","status":"completed"}}`)}
+	c := &conversation{thread: thread{ID: "saved", Name: "task"}, loaded: true}
+	a := &agent{client: client, selected: c}
+	event := peb.UIEvent{ID: "composer", Event: peb.EditorEvent{Kind: "pick", Ref: "add-file", InputType: "files", Data: path + "\x00" + path}}
+	if err := a.receiveFiles(event); err != nil {
+		t.Fatal(err)
+	}
+	view := a.composerView()
+	validateBindings(t, view)
+	if len(a.images[a.attachmentScope()]) != 1 || len(a.attachments) != 0 || !hasElement(view.HTML, "button", "title", path, "data-ref", "preview-image/0") {
+		t.Fatal("did not show a single image preview")
+	}
+	if err := a.send(); err != nil {
+		t.Fatal(err)
+	}
+	var req struct{ Params struct{ Input []input } }
+	if err := json.Unmarshal(output.Bytes(), &req); err != nil || len(req.Params.Input) != 1 || req.Params.Input[0].Type != "localImage" || req.Params.Input[0].Path != path {
+		t.Fatal("wrong native image input", err, output.String())
+	}
+	i := newChatItem(threadItem{ID: "image", Type: "userMessage", Content: req.Params.Input}, true)
+	c.items = []*chatItem{i}
+	view = a.composerView()
+	validateBindings(t, view)
+	if !hasElement(view.HTML, "button", "title", path, "data-ref", "preview-message-image/0/image") || i.images[0].preview == "" || strings.Contains(i.html, "codex-user-bubble") {
+		t.Fatal("history lost local image preview", i.html)
 	}
 }

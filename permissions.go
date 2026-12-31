@@ -70,9 +70,6 @@ func (a *agent) closeComposerMenus() error {
 	if err := a.closePermissions(); err != nil {
 		return err
 	}
-	if err := a.closeFiles(); err != nil {
-		return err
-	}
 	return a.closeRename()
 }
 

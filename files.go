@@ -14,11 +14,6 @@ import (
 
 type attachmentScope struct{ project, thread string }
 
-type filePicker struct {
-	directory, path, error string
-	entries                []os.DirEntry
-}
-
 func (a *agent) attachmentScope() attachmentScope {
 	key := attachmentScope{project: a.context.ProjectPath}
 	if a.selected != nil {
@@ -28,7 +23,10 @@ func (a *agent) attachmentScope() attachmentScope {
 }
 
 func (a *agent) addAttachment(path string) {
-	key := a.attachmentScope()
+	a.attachPath(a.attachmentScope(), path)
+}
+
+func (a *agent) attachPath(key attachmentScope, path string) {
 	if slices.Contains(a.attachments[key], path) {
 		return
 	}
@@ -37,6 +35,64 @@ func (a *agent) addAttachment(path string) {
 	}
 	a.attachments[key] = append(a.attachments[key], path)
 	a.workspaceDirty = true
+}
+
+func (a *agent) uploading() bool {
+	current := a.attachmentScope()
+	for _, scope := range a.uploads {
+		if scope == current {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *agent) receiveFiles(e peb.UIEvent) error {
+	event, key := e.Event, a.attachmentScope()
+	if e.Reason == "" || event.InputType == "upload" {
+		if event.Kind != "pick" {
+			a.setDraft(event.Value)
+		}
+		a.dismissCompletion()
+		if event.InputType == "upload" {
+			if a.uploads == nil {
+				a.uploads = make(map[string]attachmentScope)
+			}
+			a.uploads[e.Reason] = key
+			a.workspaceDirty = true
+			return nil
+		}
+	} else {
+		// A transfer may finish after typing, switching threads or closing a project.
+		var ok bool
+		key, ok = a.uploads[e.Reason]
+		if !ok {
+			return nil
+		}
+		delete(a.uploads, e.Reason)
+		a.workspaceDirty = true
+	}
+	if event.InputType == "error" {
+		if e.Reason == "" {
+			return fmt.Errorf("无法添加文件：%s", event.Data)
+		}
+		return fmt.Errorf("附件上传失败：%s", event.Data)
+	}
+	var first error
+	for name := range strings.SplitSeq(event.Data, "\x00") {
+		name = filepath.Clean(name)
+		info, err := os.Stat(name)
+		if err != nil || !filepath.IsAbs(name) || !info.Mode().IsRegular() {
+			if first == nil {
+				first = fmt.Errorf("无法添加文件，请选择可访问的普通文件：%s", name)
+			}
+			continue
+		}
+		if !a.attachImageFile(key, name) {
+			a.attachPath(key, name)
+		}
+	}
+	return first
 }
 
 func (a *agent) removeAttachment(index string) {
@@ -55,6 +111,8 @@ func (a *agent) removeAttachment(index string) {
 	a.workspaceDirty = true
 }
 
+const attachmentHeader = "\n\n附加文件（请读取这些文件作为本次任务的上下文）："
+
 // File references use the workspace server's paths, including for remote
 // projects. Leave file reads to Codex under the selected permission policy.
 func attachmentPrompt(prompt string, files []string) string {
@@ -62,8 +120,9 @@ func attachmentPrompt(prompt string, files []string) string {
 		return prompt
 	}
 	var b strings.Builder
+	b.Grow(len(prompt) + len(attachmentHeader) + len(files[0]) + 5)
 	b.WriteString(prompt)
-	b.WriteString("\n\n附加文件（请读取这些文件作为本次任务的上下文）：")
+	b.WriteString(attachmentHeader)
 	for _, path := range files {
 		b.WriteString("\n- ")
 		b.WriteString(strconv.Quote(path))
@@ -71,127 +130,57 @@ func attachmentPrompt(prompt string, files []string) string {
 	return b.String()
 }
 
-func (a *agent) openFiles() error {
-	if err := a.closeComposerMenus(); err != nil {
-		return err
+// Only a complete, trailing list of quoted absolute paths is an attachment
+// block. History may outlive uploaded files, so never stat these references.
+func splitAttachments(text string, dst []string) (string, []string) {
+	start := strings.LastIndex(text, attachmentHeader+"\n- ")
+	if start < 0 {
+		return text, dst
 	}
-	directory := a.context.ProjectPath
-	if directory == "" {
-		var err error
-		directory, err = os.Getwd()
-		if err != nil {
-			return err
+	files := dst
+	for quoted := range strings.SplitSeq(text[start+len(attachmentHeader+"\n- "):], "\n- ") {
+		if !strings.HasPrefix(quoted, `"`) {
+			return text, dst
 		}
+		path, err := strconv.Unquote(quoted)
+		if err != nil || !filepath.IsAbs(path) || strings.IndexByte(path, 0) >= 0 {
+			return text, dst
+		}
+		files = append(files, path)
 	}
-	a.filePicker = &filePicker{directory: directory, path: directory}
-	return a.chooseFile(directory)
+	return text[:start], files
 }
 
-func (a *agent) closeFiles() error {
-	if a.filePicker == nil {
-		return nil
+func (i *chatItem) appendMessageText(text string) {
+	if i.data.Type == "userMessage" {
+		text, i.attachments = splitAttachments(text, i.attachments)
 	}
-	a.filePicker = nil
-	return a.publisher.CloseUI("files")
+	appendText(&i.text, text)
 }
 
-func (a *agent) chooseFile(path string) error {
-	p := a.filePicker
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(p.directory, path)
+func renderAttachments(b *markup.Builder, bindings []peb.EditorBinding, files []string, id string, removable bool) []peb.EditorBinding {
+	if len(files) == 0 {
+		return bindings
 	}
-	path = filepath.Clean(path)
-	info, err := os.Stat(path)
-	if err == nil {
-		if info.IsDir() {
-			var entries []os.DirEntry
-			entries, err = os.ReadDir(path)
-			if err == nil {
-				p.directory, p.path, p.entries = path, path, entries
-			}
-		} else if info.Mode().IsRegular() {
-			a.addAttachment(path)
-			return a.closeFiles()
-		} else {
-			err = fmt.Errorf("请选择普通文件")
-		}
-	}
-	p.error = ""
-	if err != nil {
-		p.error = fmt.Sprintf("无法打开 %s：%v", path, err)
-	}
-	return a.publisher.Show(peb.UI{
-		ID: "files", Title: "添加文件", Kind: peb.Dialog, Context: a.context,
-		Placement: peb.UIPlacement{Width: 600}, View: a.filesView(),
-	})
-}
-
-func (a *agent) handleFileEvent(e peb.EditorEvent) error {
-	p := a.filePicker
-	if p == nil {
-		return nil
-	}
-	switch e.Kind {
-	case "close":
-		a.filePicker = nil
-	case "input":
-		if e.Ref == "file-path" {
-			p.path = e.Value
-		}
-	case "submit":
-		if e.Ref == "file-path-form" {
-			return a.chooseFile(p.path)
-		}
-	case "click":
-		if e.Ref == "file-parent" {
-			return a.chooseFile(filepath.Dir(p.directory))
-		}
-		if index, ok := strings.CutPrefix(e.Ref, "file/"); ok {
-			n, err := strconv.Atoi(index)
-			if err == nil && n >= 0 && n < len(p.entries) {
-				return a.chooseFile(filepath.Join(p.directory, p.entries[n].Name()))
-			}
-		}
-	}
-	return nil
-}
-
-func (a *agent) filesView() *peb.EditorView {
-	p := a.filePicker
-	b := markup.Acquire()
-	defer b.Release()
-	b.Open("section", "class", "codex-files")
-	b.Open("form", "class", "codex-file-path", "data-ref", "file-path-form")
-	b.TextElement("button", "..", "data-ref", "file-parent", "type", "button", "title", "上一级目录", "aria-label", "上一级目录")
-	b.Element("input", "data-ref", "file-path", "aria-label", "文件或目录路径", "placeholder", "输入文件或目录路径", "value", p.path)
-	b.TextElement("button", "打开", "type", "submit")
-	b.End()
-	b.TextElement("p", "选择文件添加到本次消息，也可输入项目外文件的路径。", "class", "codex-muted")
-	if p.error != "" {
-		b.TextElement("p", p.error, "class", "codex-status", "role", "alert")
-	}
-	b.Open("div", "class", "codex-file-list", "data-ref", "file-list", "data-pencode-scroll", "preserve", "data-pencode-scroll-key", p.directory)
-	bindings := make([]peb.EditorBinding, 0, len(p.entries)+3)
-	bindings = append(bindings, peb.EditorBinding{Ref: "file-path-form", Kind: "submit"}, peb.EditorBinding{Ref: "file-path", Kind: "input"}, peb.EditorBinding{Ref: "file-parent", Kind: "click"})
-	for _, directory := range [...]bool{true, false} {
-		for index, entry := range p.entries {
-			if entry.IsDir() != directory {
-				continue
-			}
-			ref := "file/" + strconv.Itoa(index)
-			b.Open("button", "data-ref", ref, "type", "button")
-			b.Text(entry.Name())
-			if directory {
-				b.Text("/")
-			}
-			b.End()
+	b.Open("div", "class", "codex-attachments", "aria-label", "附加文件")
+	for index, path := range files {
+		name := filepath.Base(path)
+		suffix := strconv.Itoa(index)
+		if removable {
+			ref := "remove-file/" + suffix
+			b.Open("button", "class", "codex-attachment", "type", "button", "data-ref", ref, "title", path, "aria-label", "移除文件 "+name)
 			bindings = append(bindings, peb.EditorBinding{Ref: ref, Kind: "click"})
+		} else {
+			b.Open("div", "class", "codex-attachment", "title", path)
+			suffix += "/" + id
 		}
-	}
-	if len(p.entries) == 0 {
-		b.TextElement("p", "此目录为空。", "class", "codex-muted")
+		b.Element("img", "data-ref", "attachment-icon/"+suffix, "data-pencode-file-icon", name, "alt", "")
+		b.TextElement("span", name, "class", "codex-attachment-name")
+		if removable {
+			b.TextElement("span", "×", "aria-hidden", "true")
+		}
+		b.End()
 	}
 	b.End()
-	b.End()
-	return &peb.EditorView{HTML: b.String(), CSS: chatCSS, Events: bindings}
+	return bindings
 }

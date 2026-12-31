@@ -99,17 +99,17 @@ func (i *chatItem) renderMessageActions(b *markup.Builder) {
 	if !i.sentAt.IsZero() {
 		b.TextElement("span", i.sentAt.Local().Format("15:04"), "class", "codex-message-time", "title", i.sentAt.Local().Format("2006-01-02 15:04:05"))
 	}
-	if i.data.ID != "" {
+	if i.data.ID != "" && i.text.Len() != 0 {
 		b.Open("button", "type", "button", "class", "codex-icon-button", "data-ref", "copy-message/"+i.data.ID, "data-pencode-copy", i.text.String(), "title", "复制消息", "aria-label", "复制消息")
 		b.Element("img", "data-pencode-icon", "copy", "data-ref", "copy-message-icon/"+i.data.ID, "alt", "")
 		b.End()
-		if !i.pending && i.files != nil && i.files.id != "" {
-			ref := "edit-message/" + i.data.ID
-			b.Open("button", "type", "button", "class", "codex-icon-button codex-message-edit", "data-ref", ref, "title", "编辑消息", "aria-label", "编辑消息")
-			b.Element("img", "src", "resources/icons/pencil.svg", "alt", "")
-			b.End()
-			i.linkBindings = append(i.linkBindings, peb.EditorBinding{Ref: ref, Kind: "click"})
-		}
+	}
+	if i.data.ID != "" && !i.pending && i.files != nil && i.files.id != "" {
+		ref := "edit-message/" + i.data.ID
+		b.Open("button", "type", "button", "class", "codex-icon-button codex-message-edit", "data-ref", ref, "title", "编辑消息", "aria-label", "编辑消息")
+		b.Element("img", "src", "resources/icons/pencil.svg", "alt", "")
+		b.End()
+		i.linkBindings = append(i.linkBindings, peb.EditorBinding{Ref: ref, Kind: "click"})
 	}
 	b.End()
 }
@@ -155,15 +155,9 @@ func (c *conversation) renderMessageEditor(b *markup.Builder, bindings []peb.Edi
 	label := "发送"
 	if i.sendError != "" {
 		label = "重新发送"
-		bindings = i.renderImages(b, bindings)
-		if len(i.sendFiles) != 0 {
-			b.Open("div", "class", "codex-attachments", "aria-label", "附加文件")
-			for _, path := range i.sendFiles {
-				b.TextElement("span", path, "class", "codex-muted")
-			}
-			b.End()
-		}
 	}
+	bindings = i.renderImages(b, bindings, c.context.ProjectPath)
+	bindings = renderAttachments(b, bindings, i.attachments, i.data.ID, false)
 	field := b.TextElement("textarea", c.editDraft, "class", "codex-message-editor", "data-ref", "message-edit-text", "data-pencode-autosize", "", "data-pencode-submit-on-enter", "message-edit-form", "data-pencode-caret", strconv.Itoa(utf8.RuneCountInString(i.editableText()))+":"+strconv.FormatUint(c.editRevision, 10), "rows", "2", "aria-label", "编辑消息")
 	b.Open("div", "class", "codex-message-edit-footer")
 	cancel := b.TextElement("button", "取消", "type", "button", "data-ref", "message-edit-cancel")
@@ -235,7 +229,6 @@ func (a *agent) editedInputs(c *conversation, turnID, itemID string) ([]input, e
 				continue
 			}
 			inputs := make([]input, 1, len(item.Content)+1)
-			inputs[0] = input{Type: "text", Text: c.editDraft}
 			for _, part := range item.Content {
 				if part.Type != "text" {
 					inputs = append(inputs, part)
@@ -256,19 +249,19 @@ func (a *agent) sendEditedMessage() (err error) {
 		return nil
 	}
 	if i := c.editing; i.sendError != "" {
-		if strings.TrimSpace(c.editDraft) == "" && len(i.images) == 0 && len(i.sendFiles) == 0 {
+		if strings.TrimSpace(c.editDraft) == "" && len(i.images) == 0 && len(i.attachments) == 0 {
 			return fmt.Errorf("消息不能为空")
 		}
-		return a.sendMessage(c, c.editDraft, i.sendFiles, i.images, i)
+		return a.sendMessage(c, c.editDraft, i.attachments, i.images, i)
 	}
 	if c.busy {
 		return fmt.Errorf("当前会话正在工作，请等待完成或点击停止")
 	}
 	task, persistent := persistentPrompt(c.editDraft)
-	if strings.TrimSpace(task) == "" && len(c.editing.images) == 0 {
+	if strings.TrimSpace(task) == "" && len(c.editing.images) == 0 && len(c.editing.attachments) == 0 {
 		return fmt.Errorf("消息不能为空")
 	}
-	message := newPendingMessage(task, slices.Clone(c.editing.images))
+	message := newPendingMessage(task, c.editing.attachments, slices.Clone(c.editing.images))
 	c.editSending, c.dirty = message, true
 	a.flush()
 	defer func() {
@@ -337,11 +330,15 @@ func (a *agent) sendEditedMessage() (err error) {
 		}
 	}
 	original, draft, inputs := c.editing, c.editDraft, c.editInputs
-	inputs[0].Text = task
+	inputs[0] = input{Type: "text", Text: attachmentPrompt(task, original.attachments)}
+	turnInputs := inputs
+	if inputs[0].Text == "" {
+		turnInputs = inputs[1:]
+	}
 	c.cancelEdit()
 	c.editSending = nil
 	a.sending = message
-	if err := a.startTurnWithEffort(c, inputs, effort); err != nil && message.pending {
+	if err := a.startTurnWithEffort(c, turnInputs, effort); err != nil && message.pending {
 		c.removeItem(message)
 		c.replaceItemTail(len(c.items), original)
 		c.editing, c.editDraft, c.editInputs, c.editReverted = original, draft, inputs, true

@@ -47,6 +47,11 @@ func (a *agent) handleLifecycle(event peb.LifecycleEvent) peb.LifecycleReply {
 				delete(a.images, scope)
 			}
 		}
+		for id, scope := range a.uploads {
+			if scope.project == event.ProjectPath {
+				delete(a.uploads, id)
+			}
+		}
 		for scope := range a.attachments {
 			if scope.project == event.ProjectPath {
 				delete(a.attachments, scope)

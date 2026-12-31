@@ -121,7 +121,7 @@ type chatItem struct {
 	text, output  strings.Builder
 	images        []imageAttachment
 	linkBindings  []peb.EditorBinding
-	sendFiles     []string
+	attachments   []string
 	data          threadItem
 	liveOrder     int
 	expanded      bool
@@ -227,8 +227,8 @@ type agent struct {
 	drafts                                     map[string]string
 	done                                       chan struct{}
 	client                                     *rpcClient
-	filePicker                                 *filePicker
 	attachments                                map[attachmentScope][]string
+	uploads                                    map[string]attachmentScope
 	commands                                   chan command
 	conversations                              map[string]*conversation
 	selected                                   *conversation
@@ -541,9 +541,6 @@ func (a *agent) handleCommand(cmd command) error {
 	if e.ID == "permissions" {
 		return a.handlePermissionEvent(e.Event)
 	}
-	if e.ID == "files" {
-		return a.handleFileEvent(e.Event)
-	}
 	if e.Event.Kind == "click" && (e.ID == "composer" || strings.HasPrefix(e.ID, "directory-")) {
 		if ref, ok := strings.CutPrefix(e.Event.Ref, "directory/"); ok {
 			name, _, _ := strings.Cut(ref, "/")
@@ -597,8 +594,15 @@ func (a *agent) handleCommand(cmd command) error {
 		if e.Event.Ref == "prompt" {
 			return a.handleCompletion(e.Event)
 		}
-	case "paste":
+	case "pick":
+		if e.Event.Ref == "add-file" {
+			return a.receiveFiles(e)
+		}
+	case "paste", "drop":
 		if e.Event.Ref == "prompt" {
+			if e.Event.InputType == "files" || e.Event.InputType == "upload" || e.Reason != "" {
+				return a.receiveFiles(e)
+			}
 			return a.pasteImage(e.Event)
 		}
 	case "submit":
@@ -635,7 +639,7 @@ func (a *agent) handleCommand(cmd command) error {
 		case "stop":
 			return a.interrupt(c)
 		case "continue":
-			if a.composerAction() == "continue" {
+			if a.composerAction() == "continue" && !a.uploading() {
 				c.cancelEdit()
 				// An empty JSON array starts generation without adding a user message.
 				return a.startTurn(c, []input{})
@@ -643,8 +647,6 @@ func (a *agent) handleCommand(cmd command) error {
 			return nil
 		case "history", "refresh-history":
 			return a.listHistory("")
-		case "add-file":
-			return a.openFiles()
 		case "permission-settings":
 			a.dismissCompletion()
 			if a.permissionSettings {
@@ -802,6 +804,7 @@ func (a *agent) startThread() (*conversation, error) {
 }
 
 func shortTitle(text string) string {
+	text, _, _ = strings.Cut(text, attachmentHeader)
 	text = strings.Join(strings.Fields(text), " ")
 	runes := []rune(text)
 	if len(runes) > 40 {
@@ -814,6 +817,9 @@ func shortTitle(text string) string {
 }
 
 func (a *agent) send() error {
+	if a.uploading() {
+		return fmt.Errorf("请等待附件上传完成")
+	}
 	a.dismissCompletion()
 	c := a.selected
 	prompt := a.draft()
@@ -829,9 +835,9 @@ func (a *agent) send() error {
 	return a.sendMessage(c, prompt, files, images, nil)
 }
 
-func newPendingMessage(text string, images []imageAttachment) *chatItem {
-	i := newChatItem(threadItem{ID: rand.Text(), Type: "userMessage", Text: text}, true)
-	i.sentAt, i.images, i.pending = time.Now(), images, true
+func newPendingMessage(text string, files []string, images []imageAttachment) *chatItem {
+	i := &chatItem{data: threadItem{ID: rand.Text(), Type: "userMessage"}, complete: true, pending: true, sentAt: time.Now(), attachments: files, images: images}
+	appendText(&i.text, text)
 	return i
 }
 
@@ -848,11 +854,10 @@ func (a *agent) sendMessage(c *conversation, prompt string, files []string, imag
 			return fmt.Errorf("当前任务已开始，请直接追加消息或在下一轮使用持续模式")
 		}
 	}
-	text := attachmentPrompt(task, files)
 	scope := a.attachmentScope()
 	var message *chatItem
 	if retry == nil {
-		message = newPendingMessage(text, images)
+		message = newPendingMessage(task, files, images)
 		a.sending = message
 		// Start the next draft in a fresh control so a transcript refresh
 		// cannot restore the sent text from the host's local edits.
@@ -890,7 +895,7 @@ func (a *agent) sendMessage(c *conversation, prompt string, files []string, imag
 			} else if message.progress != nil {
 				message.progress.expanded = true
 			}
-			message.sendError, message.sendPrompt, message.sendFiles = err.Error(), prompt, files
+			message.sendError, message.sendPrompt = err.Error(), prompt
 			message.html = ""
 			c.dirty = true
 			a.flush()
@@ -939,12 +944,18 @@ func (a *agent) sendMessage(c *conversation, prompt string, files []string, imag
 			return nil
 		}
 		c.removeItem(retry)
-		message = newPendingMessage(text, images)
+		message = newPendingMessage(task, files, images)
 		a.sending = message
 	}
-	a.turnInputs = append(a.turnInputs[:0], input{Type: "text", Text: text})
+	if text := attachmentPrompt(task, files); text != "" {
+		a.turnInputs = append(a.turnInputs, input{Type: "text", Text: text})
+	}
 	for _, image := range images {
-		a.turnInputs = append(a.turnInputs, input{Type: "image", URL: image.url})
+		if image.path != "" {
+			a.turnInputs = append(a.turnInputs, input{Type: "localImage", Path: image.path})
+		} else {
+			a.turnInputs = append(a.turnInputs, input{Type: "image", URL: image.url})
+		}
 	}
 	defer func() { clear(a.turnInputs); a.turnInputs = a.turnInputs[:0] }()
 	if persistent {
@@ -962,7 +973,17 @@ func (a *agent) sendMessage(c *conversation, prompt string, files []string, imag
 		return err
 	}
 	if c.Name == "" && c.titleJob == nil {
-		a.generateTitle(c, text)
+		if task == "" {
+			switch {
+			case len(files) != 0:
+				task = filepath.Base(files[0])
+			case len(images) != 0 && images[0].path != "":
+				task = filepath.Base(images[0].path)
+			default:
+				task = "图片"
+			}
+		}
+		a.generateTitle(c, task)
 	}
 	return nil
 }
@@ -1360,7 +1381,7 @@ func newChatItem(item threadItem, complete bool) *chatItem {
 func (i *chatItem) replace(item threadItem, complete bool) {
 	sameImage := item.Type == "imageView" && i.data.Type == "imageView" && item.Path == i.data.Path
 	i.data, i.complete, i.pending = item, complete, false
-	i.sendError, i.sendPrompt, i.sendFiles = "", "", nil
+	i.sendError, i.sendPrompt, i.attachments = "", "", nil
 	if i.questions == nil && item.Type == "agentMessage" && len(item.Questions) > 0 {
 		i.questions = newAsyncQuestions(item.ID, item.Questions)
 	}
@@ -1374,14 +1395,16 @@ func (i *chatItem) replace(item threadItem, complete bool) {
 	if !sameImage {
 		i.images = i.images[:0]
 	}
-	appendText(&i.text, item.Text)
+	i.appendMessageText(item.Text)
 	for _, part := range item.Content {
 		if part.Type == "text" {
-			appendText(&i.text, part.Text)
+			i.appendMessageText(part.Text)
 		} else if part.Type == "image" || part.Type == "localImage" {
 			attachment := imageAttachment{}
-			if index := len(i.images); index < len(images) && images[index].url == part.URL {
+			if index := len(i.images); index < len(images) && images[index].url == part.URL && images[index].path == part.Path {
 				attachment = images[index]
+			} else if part.Type == "localImage" {
+				attachment.path = part.Path
 			} else if preview, err := imagePreview(part.URL, 160); err == nil {
 				attachment.url, attachment.preview = part.URL, preview
 			}

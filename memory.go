@@ -45,8 +45,11 @@ func (c *conversation) reloadableTranscriptBytes() int {
 		for _, change := range item.data.Changes {
 			bytes += len(change.Diff)
 		}
+		for _, path := range item.attachments {
+			bytes += len(path)
+		}
 		for _, image := range item.images {
-			bytes += len(image.url) + len(image.preview)
+			bytes += len(image.url) + len(image.path) + len(image.preview)
 		}
 		if item.files != nil && item.files != files {
 			files = item.files

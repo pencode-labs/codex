@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"fmt"
 	"image"
 	_ "image/jpeg"
 	"image/png"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,20 +17,55 @@ import (
 	"github.com/pencode-labs/pencode/peb"
 )
 
-type imageAttachment struct{ url, preview string }
+type imageAttachment struct{ url, path, preview string }
 
-func (i *chatItem) renderImages(b *markup.Builder, bindings []peb.EditorBinding) []peb.EditorBinding {
+func (a *agent) attachImageFile(key attachmentScope, path string) bool {
+	ext := filepath.Ext(path)
+	if !strings.EqualFold(ext, ".png") && !strings.EqualFold(ext, ".jpg") && !strings.EqualFold(ext, ".jpeg") {
+		return false
+	}
+	for _, existing := range a.images[key] {
+		if existing.path == path {
+			return true
+		}
+	}
+	preview, err := localImagePreview(path, "", 160)
+	if err != nil {
+		return false
+	}
+	a.attachImage(key, imageAttachment{path: path, preview: preview})
+	return true
+}
+
+func (a *agent) attachImage(key attachmentScope, image imageAttachment) {
+	if a.images == nil {
+		a.images = make(map[attachmentScope][]imageAttachment)
+	}
+	a.images[key] = append(a.images[key], image)
+	a.workspaceDirty = true
+}
+
+func (i *chatItem) renderImages(b *markup.Builder, bindings []peb.EditorBinding, root string) []peb.EditorBinding {
 	if len(i.images) == 0 {
 		return bindings
 	}
 	b.Open("div", "class", "codex-message-images", "aria-label", "消息图片")
-	for index, image := range i.images {
+	for index := range i.images {
+		image := &i.images[index]
+		if image.preview == "" && image.path != "" {
+			// Decode local images only when the history item is displayed.
+			image.preview, _ = localImagePreview(image.path, root, 160)
+		}
 		if image.preview == "" {
-			b.TextElement("span", "[图片]", "class", "codex-muted")
+			label := "[图片]"
+			if image.path != "" {
+				label = filepath.Base(image.path)
+			}
+			b.TextElement("span", label, "class", "codex-muted", "title", image.path)
 			continue
 		}
 		ref := "preview-message-image/" + strconv.Itoa(index) + "/" + i.data.ID
-		b.Open("button", "class", "codex-message-image", "type", "button", "data-ref", ref, "title", "预览图片", "aria-haspopup", "dialog", "aria-label", "预览已发送图片 "+strconv.Itoa(index+1))
+		b.Open("button", "class", "codex-message-image", "type", "button", "data-ref", ref, "title", cmp.Or(image.path, "预览图片"), "aria-haspopup", "dialog", "aria-label", "预览已发送图片 "+strconv.Itoa(index+1))
 		b.Element("img", "src", image.preview, "alt", "已发送图片")
 		b.End()
 		bindings = append(bindings, peb.EditorBinding{Ref: ref, Kind: "click"})
@@ -93,7 +130,7 @@ func (a *agent) openImage(index string) error {
 	if err != nil || n < 0 || n >= len(images) {
 		return nil
 	}
-	return a.showImage(images[n].url)
+	return a.showImage(images[n])
 }
 
 func (a *agent) openMessageImage(ref string) error {
@@ -104,16 +141,23 @@ func (a *agent) openMessageImage(ref string) error {
 	}
 	for _, item := range a.selected.items {
 		if item.data.ID == id && item.data.Type == "userMessage" && n < len(item.images) {
-			return a.showImage(item.images[n].url)
+			return a.showImage(item.images[n])
 		}
 	}
 	return nil
 }
 
-func (a *agent) showImage(source string) error {
+func (a *agent) showImage(image imageAttachment) error {
+	if image.path != "" {
+		preview, err := localImagePreview(image.path, a.context.ProjectPath, 1600)
+		if err != nil {
+			return fmt.Errorf("无法预览图片：%w", err)
+		}
+		return a.showImagePreview(preview)
+	}
 	// Keep the source intact; only build the larger, host-sized preview
 	// when opened so ordinary chat updates reuse the small thumbnail.
-	preview, err := imagePreview(source, 1600)
+	preview, err := imagePreview(image.url, 1600)
 	if err != nil {
 		return err
 	}
@@ -151,13 +195,8 @@ func (a *agent) pasteImage(e peb.EditorEvent) error {
 	if err != nil {
 		return err
 	}
-	key := a.attachmentScope()
-	if a.images == nil {
-		a.images = make(map[attachmentScope][]imageAttachment)
-	}
-	a.images[key] = append(a.images[key], imageAttachment{e.Data, preview})
+	a.attachImage(a.attachmentScope(), imageAttachment{url: e.Data, preview: preview})
 	a.dismissCompletion()
-	a.workspaceDirty = true
 	return nil
 }
 

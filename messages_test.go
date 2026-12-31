@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"html"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -180,7 +181,12 @@ func TestEditedMessageRevertsOnceAndRetriesWithOriginalAttachments(t *testing.T)
 	if c.item("later", "agentMessage") != c.items[3] {
 		t.Fatal("lookup lost the existing later turn")
 	}
+	path := filepath.Join(t.TempDir(), "演示 视频.mp4")
+	c.items[1].replace(threadItem{ID: c.items[1].data.ID, Type: "userMessage", Text: attachmentPrompt("original", []string{path})}, true)
 	_ = a.editMessage(c.items[1].data.ID)
+	if c.editDraft != "original" || !strings.Contains(a.composerView().HTML, ">演示 视频.mp4</span>") {
+		t.Fatal("message editor mixed files into the draft or lost the attachment")
+	}
 	c.editDraft = "new prompt"
 	if err := a.sendEditedMessage(); err == nil || !strings.Contains(err.Error(), "retry") {
 		t.Fatal("expected a failed first send", err)
@@ -205,12 +211,12 @@ func TestEditedMessageRevertsOnceAndRetriesWithOriginalAttachments(t *testing.T)
 	echo, err := json.Marshal(struct {
 		ThreadID string     `json:"threadId"`
 		Item     threadItem `json:"item"`
-	}{c.ID, threadItem{ID: "new-user", ClientID: pending.data.ID, Type: "userMessage", Text: "new prompt"}})
+	}{c.ID, threadItem{ID: "new-user", ClientID: pending.data.ID, Type: "userMessage", Text: attachmentPrompt("new prompt", []string{path})}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.onMessage(envelope{Method: "item/completed", Params: echo})
-	if len(c.items) != 2 || c.items[1] != pending || pending.data.ID != "new-user" || pending.pending {
+	if len(c.items) != 2 || c.items[1] != pending || pending.data.ID != "new-user" || pending.pending || pending.text.String() != "new prompt" || len(pending.attachments) != 1 || pending.attachments[0] != path {
 		t.Fatal("server echo did not confirm the existing bubble")
 	}
 	const retry = "Reconnecting... 2/5 — stream closed before response.completed"
@@ -241,7 +247,7 @@ func TestEditedMessageRevertsOnceAndRetriesWithOriginalAttachments(t *testing.T)
 		if method == "thread/revert" && req.Params.BeforeTurnID != "edit-turn" {
 			t.Fatal("reverted from the wrong turn", req)
 		}
-		if method == "turn/start" && (req.Params.ClientID == "" || len(req.Params.Input) != 3 || req.Params.Input[0].Text != "new prompt" || req.Params.Input[1].URL != "https://example.com/original.png" || req.Params.Input[2].Path != "/skills/review") {
+		if method == "turn/start" && (req.Params.ClientID == "" || len(req.Params.Input) != 3 || req.Params.Input[0].Text != attachmentPrompt("new prompt", []string{path}) || req.Params.Input[1].URL != "https://example.com/original.png" || req.Params.Input[2].Path != "/skills/review") {
 			t.Fatal("edited send lost its client ID or original attachments", req)
 		}
 	}

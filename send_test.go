@@ -246,7 +246,7 @@ func TestFailedFollowupCanBeEditedAndResent(t *testing.T) {
 	failed := c.items[len(c.items)-1]
 	if ui := a.publisher.(*capturedUI).ui; ui.Kind != peb.EditorTab || !strings.Contains(ui.View.HTML, "编辑并重发") ||
 		strings.Contains(ui.View.HTML, "Turn mismatch") ||
-		!strings.Contains(failed.text.String(), "context.go") || len(failed.images) != 1 {
+		failed.text.String() != "保留草稿" || len(failed.attachments) != 1 || failed.attachments[0] != "context.go" || len(failed.images) != 1 {
 		t.Fatal("failed followup lost attachments or exposed the raw error", ui)
 	}
 	questionEvent(t, a, "send-error/"+failed.data.ID, "click", "")

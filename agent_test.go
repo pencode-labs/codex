@@ -512,7 +512,7 @@ func TestAgentPEBWorkflow(t *testing.T) {
 					t.Fatal(err)
 				}
 				local := ui.ID
-				if ui.Kind == peb.Panel || local != "composer" && local != "models" && local != "permissions" && local != "files" && local != "rename" && local != "error" {
+				if ui.Kind == peb.Panel || local != "composer" && local != "models" && local != "permissions" && local != "rename" && local != "error" {
 					t.Fatal("chat opened an extra surface", ui)
 				}
 				if ui.View != nil {
@@ -561,13 +561,12 @@ func TestAgentPEBWorkflow(t *testing.T) {
 	}
 	addFile := func(path string) {
 		t.Helper()
-		event("composer", "click", "add-file", "")
-		picker := waitUI("files", "文件或目录路径")
-		if picker.Kind != peb.Dialog || strings.Contains(picker.View.HTML, "新会话") || strings.Contains(picker.View.HTML, "历史会话") {
-			t.Fatal("plus should open a file picker", picker)
+		id++
+		data, err := peb.EncodeUIEvent(nil, peb.UIEvent{ID: "composer", Context: ctx, Event: peb.EditorEvent{Kind: "pick", Ref: "add-file", InputType: "files", Data: path}})
+		if err != nil {
+			t.Fatal(err)
 		}
-		event("files", "input", "file-path", path)
-		event("files", "submit", "file-path-form", "")
+		write(peb.UIRequest, id, data)
 		ui := waitUI("composer", `data-ref="remove-file/0"`)
 		if !strings.Contains(ui.View.HTML, html.EscapeString(filepath.Base(path))) {
 			t.Fatal("file not added to composer", ui.View.HTML)

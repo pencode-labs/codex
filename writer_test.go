@@ -39,9 +39,12 @@ func TestOccupiedThreadOpensHistoryAndRetriesResume(t *testing.T) {
 	c.draft = "continue"
 	a.addAttachment("context.go")
 	next := a.client.next
-	if err := a.send(); err != nil || c.items[len(c.items)-1].sendError != c.status ||
-		!strings.Contains(c.items[len(c.items)-1].text.String(), "context.go") {
-		t.Fatal("sending to an occupied thread did not retain the message and conflict", err)
+	if err := a.send(); err != nil {
+		t.Fatal(err)
+	}
+	failed := c.items[len(c.items)-1]
+	if failed.sendError != c.status || failed.text.String() != "continue" || len(failed.attachments) != 1 || failed.attachments[0] != "context.go" {
+		t.Fatal("sending to an occupied thread did not retain the message and conflict")
 	}
 	if c.draft != "" || len(a.attachments[a.attachmentScope()]) != 0 || c.loaded || c.busy || a.client.next != next+3 {
 		t.Fatal("failed send retained composer input or submitted a turn")
